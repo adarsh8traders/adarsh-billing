@@ -29,24 +29,34 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npx cap sync android
-      - name: Build signed APK
+      - name: Build APK
         env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > $RUNNER_TEMP/release.jks
-          export KEYSTORE_FILE=$RUNNER_TEMP/release.jks
-          cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/Adarsh-Billing.apk
+          cd android && chmod +x gradlew
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.jks
+            export KEYSTORE_FILE=$RUNNER_TEMP/release.jks
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/Adarsh-Billing.apk
+            echo "SIGNED=permanent key" >> $GITHUB_ENV
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk $GITHUB_WORKSPACE/Adarsh-Billing.apk
+            echo "SIGNED=temporary test key (add the signing secrets for permanent updates)" >> $GITHUB_ENV
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
           name: Adarsh Billing 1.${{ github.run_number }}
-          body: Install Adarsh-Billing.apk on Android phones.
+          body: "Install Adarsh-Billing.apk on Android phones. Signed with: ${{ env.SIGNED }}"
           files: Adarsh-Billing.apk
           make_latest: true
   pages:
     needs: build
+    continue-on-error: true
     runs-on: ubuntu-latest
     environment:
       name: github-pages
