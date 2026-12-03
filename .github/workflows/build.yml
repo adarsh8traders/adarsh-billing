@@ -37,8 +37,10 @@ jobs:
         run: |
           cd android && chmod +x gradlew
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.jks
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t' | base64 -d > $RUNNER_TEMP/release.jks
+            export KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d ' \r\n\t')"
             export KEYSTORE_FILE=$RUNNER_TEMP/release.jks
+            echo "Key file bytes: $(wc -c < $RUNNER_TEMP/release.jks) (expected 2696); password length: ${#KEYSTORE_PASSWORD} (expected 24)"
             ./gradlew assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/Adarsh-Billing.apk
             echo "SIGNED=permanent key" >> $GITHUB_ENV
