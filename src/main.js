@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { thermalHTML, printHTML } from './thermal.js';
 
 const SUPABASE_URL = 'https://nyuenbvsssujfyrrkdkc.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_NiU6KcLWoSEhOd6s5Bkxnw_JJeV5RwC';
@@ -182,7 +183,7 @@ function vBill() {
  <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label></div>
 <div class="sheet"><div class="grid2"><div><div class="row"><label class="f grow">Received now (₹)<input id="brcv" inputmode="decimal" value="${esc(d.rcv)}" data-bf="rcv" placeholder="0"></label><label class="f grow">Mode<select id="bmode" data-bf="mode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option${d.mode === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label></div><label class="f" style="margin-top:10px">Note on bill<input id="bnote" value="${esc(d.note)}" data-bf="note" placeholder="Optional"></label></div>
 <div id="tots"></div></div>
-<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" data-act="clearbill">Clear</button><button class="btn p" data-act="savebill" id="sbb">Save bill</button></div></div>`
+<div class="row" style="margin-top:14px;justify-content:flex-end">${NATIVE ? '' : `<label class="row mut" style="gap:6px;margin-right:auto"><input type="checkbox" id="autoprint" ${lsGet('autoprint') ? 'checked' : ''} style="width:20px;min-height:20px"> Print on thermal printer after saving</label>`}<button class="btn" data-act="clearbill">Clear</button><button class="btn p" data-act="savebill" id="sbb">Save bill</button></div></div>`
 }
 function vPurchase() {
   const d = S.pdraft || (S.pdraft = blankPur()); const s = S.sup[d.sid];
@@ -233,7 +234,7 @@ async function saveBill() {
     const { data, error } = await sb.rpc('create_invoice', { p: { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), received: +d.rcv || 0, mode: d.mode, note: d.note || '' } });
     if (error) throw error;
     const inv = mInv(data); S.draft = blankBill(); lsSet('draft', null); busy = false; toast('Bill ' + inv.no + ' saved');
-    S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); openInvoice(inv);
+    S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); openInvoice(inv); if (!NATIVE && lsGet('autoprint')) printThermal(inv);
   } catch (e) { busy = false; const bb = $('#sbb'); if (bb) { bb.disabled = false; bb.textContent = 'Save bill' } toast('Not saved: ' + errMsg(e)) }
 }
 async function savePur() {
@@ -260,7 +261,7 @@ function invHTML(i) {
 function openInvoice(i) {
   curInv = i; const wa = String(i.cm || '').replace(/\D/g, '').slice(-10);
   dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Bill ${esc(i.no)}</h2><button class="btn sm" data-act="close">Close</button></div>${invHTML(i)}
-<div class="row" style="margin-top:14px"><button class="btn p" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>`; dlg.hidden = false
+<div class="row" style="margin-top:14px">${NATIVE ? '' : '<button class="btn p" data-act="thermal">Print (thermal 80 mm)</button>'}<button class="btn ${NATIVE ? 'p' : ''}" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>`; dlg.hidden = false
 }
 function waText(i) { return `*${S.co.name}*\nBill ${i.no} · ${dmy(i.d)}\n${i.cn}\n\n` + i.lines.map(l => `${l.n}\n  ${num(l.q)} ${l.u} × ${num(l.r)} = ${num(l.amt)}`).join('\n') + `\n\n*Total: ₹${num(i.total)}*` + (i.rcv ? `\nReceived: ₹${num(i.rcv)}` : '') }
 function closeDlg() { closeDlgQuiet(); render() }
@@ -311,6 +312,10 @@ async function saveFile(name, base64, mime, title) {
 async function savePdf(i) {
   try { toast('Making PDF…'); const b64 = await pdfInvoice(i); await saveFile(`Invoice-${String(i.no).replace(/[^\w-]/g, '_')}-${i.cn.replace(/[^\w ]/g, '').trim().slice(0, 30).replace(/ +/g, '_')}.pdf`, b64, 'application/pdf', 'Bill ' + i.no) }
   catch (e) { if (!/cancel/i.test(errMsg(e))) toast('PDF failed: ' + errMsg(e)) }
+}
+function printThermal(i) {
+  try { printHTML(thermalHTML(i, S.co, { by: staffName(i.by), route: S.cust[i.cid]?.r || '', outstanding: S.cust[i.cid]?.bal, words: words(i.total) })) }
+  catch (e) { toast('Could not print: ' + errMsg(e)) }
 }
 async function cancelInv(i) {
   if (!await ask(`Cancel bill ${i.no} for ${money(i.total)}? Stock goes back and ${i.cn}'s balance drops by the bill total. Money already received stays recorded.`, 'Cancel bill')) return;
@@ -558,6 +563,7 @@ document.addEventListener('click', async e => {
     case 'openinv': { const i = findInv(ds.id); if (i) openInvoice(i); return }
     case 'close': return closeDlg();
     case 'pdf': return curInv && savePdf(curInv);
+    case 'thermal': return curInv && printThermal(curInv);
     case 'copyinv': try { await navigator.clipboard.writeText(waText(curInv)); toast('Copied — paste in WhatsApp') } catch (x) { toast('Copy not allowed here') } return;
     case 'cancelinv': return curInv && cancelInv(curInv);
     case 'day': S.day = addDays(S.day, +ds.k); S.dayInv = null; render(); refresh(['day']); return;
@@ -599,6 +605,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'paym' && t.value) { S.payM = t.value; S.pays = null; render(); refresh(['pay']) } else if (t.id === 'purm' && t.value) { S.purM = t.value; S.purs = null; render(); refresh(['pur']) }
   else if (t.id === 'rfrom') S.rep.from = t.value; else if (t.id === 'rto') S.rep.to = t.value;
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
+  else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
 });
 document.addEventListener('submit', async e => {
   const f = e.target; const fd = Object.fromEntries(new FormData(f));
