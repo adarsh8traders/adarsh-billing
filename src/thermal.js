@@ -2,11 +2,11 @@
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const f2 = x => (Math.round((+x || 0) * 100) / 100).toFixed(2);
 const qn = x => { const n = Math.round((+x || 0) * 100) / 100; return Number.isInteger(n) ? String(n) : n.toFixed(2) };
+const incl = l => (+l.q ? (+l.amt) / (+l.q) : +l.r);
 const dmy = s => s ? s.slice(8, 10) + '-' + s.slice(5, 7) + '-' + s.slice(0, 4) : '';
 
 export function thermalHTML(i, co, x = {}) {
   const inter = !!+i.igst;
-  const rates = {}; i.lines.forEach(l => { const o = rates[l.g] ??= { tv: 0, tx: 0 }; o.tv += +l.tv; o.tx += +l.tx });
   const qty = i.lines.reduce((s, l) => s + (+l.q || 0), 0);
   const bank = String(co.bank || '').split(/\n/).map(s => s.trim()).filter(Boolean);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bill ${esc(i.no)}</title><style>
@@ -46,8 +46,8 @@ ${i.cm ? `<div class="s">Mobile: ${esc(i.cm)}</div>` : ''}
 ${x.route ? `<div class="s">Route: ${esc(x.route)}</div>` : ''}
 ${i.cg ? `<div class="s b">GSTIN: ${esc(i.cg)}</div>` : ''}
 <hr class="solid">
-<table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead><tbody>
-${i.lines.map((l, k) => `<tr class="it"><td colspan="4" class="nm">${k + 1}. ${esc(l.n)}</td></tr><tr><td class="s">${+l.dis ? 'Disc ' + f2(l.dis) + '/unit · ' : ''}GST ${qn(l.g)}%</td><td class="n">${qn(l.q)} ${esc(l.u)}</td><td class="n">${f2(l.r)}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
+<table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>
+${i.lines.map((l, k) => `<tr class="it"><td colspan="4" class="nm">${k + 1}. ${esc(l.n)}</td></tr><tr><td class="s">${+l.dis ? 'after disc ' + f2(l.dis) + '/unit' : ''}</td><td class="n">${qn(l.q)} ${esc(l.u)}</td><td class="n">${f2(incl(l))}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
 </tbody></table>
 <hr class="solid">
 <div class="row"><span>Items / Qty</span><span>${i.lines.length} / ${qn(qty)}</span></div>
@@ -58,10 +58,6 @@ ${inter ? `<div class="row"><span>IGST</span><span>${f2(i.igst)}</span></div>` :
 ${+i.rcv ? `<div class="row"><span>Received (${esc(i.mode)})</span><span>${f2(i.rcv)}</span></div><div class="row"><span>Balance on this bill</span><span>${f2(i.total - i.rcv)}</span></div>` : ''}
 ${x.outstanding != null ? `<div class="row b"><span>Total outstanding</span><span>₹ ${f2(x.outstanding)}</span></div>` : ''}
 <div class="s">Rupees ${esc(x.words || '')} only</div>
-<hr>
-<table class="s"><thead><tr><th>GST%</th><th class="n">Taxable</th>${inter ? '<th class="n">IGST</th>' : '<th class="n">CGST</th><th class="n">SGST</th>'}</tr></thead><tbody>
-${Object.entries(rates).map(([g, o]) => `<tr><td>${qn(g)}%</td><td class="n">${f2(o.tv)}</td>${inter ? `<td class="n">${f2(o.tx)}</td>` : `<td class="n">${f2(o.tx / 2)}</td><td class="n">${f2(o.tx / 2)}</td>`}</tr>`).join('')}
-</tbody></table>
 ${bank.length ? `<hr><div class="s b">Bank details</div>${bank.map(b => `<div class="s">${esc(b)}</div>`).join('')}` : ''}
 ${i.note ? `<hr><div class="s">Notes: ${esc(i.note)}</div>` : ''}
 ${co.terms ? `<hr><div class="s">${esc(co.terms)}</div>` : ''}

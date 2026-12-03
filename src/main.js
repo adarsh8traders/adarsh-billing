@@ -254,7 +254,7 @@ function invHTML(i) {
   const co = S.co;
   return `<div class="inv"><div class="hd"><b>${esc(co.name)}</b>${esc(co.addr)}<br>GSTIN ${esc(co.gstin)} · Ph ${esc(co.mobile)}<div style="font-weight:700;margin-top:6px">TAX INVOICE${i.x ? ' — CANCELLED' : ''}</div></div>
 <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div><span class="mut">Bill to</span><br><b>${esc(i.cn)}</b>${i.ca ? '<br>' + esc(i.ca) : ''}${i.cg ? '<br>GSTIN ' + esc(i.cg) : ''}${i.cm ? '<br>Ph ' + esc(i.cm) : ''}</div><div style="text-align:right">No. <b>${esc(i.no)}</b><br>Date ${dmy(i.d)}${i.veh ? '<br>Vehicle ' + esc(i.veh) : ''}</div></div>
-<div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">GST</th><th class="n">Amount</th></tr></thead><tbody>${i.lines.map(l => `<tr><td>${esc(l.n)}</td><td class="n">${num(l.q)} ${esc(l.u)}</td><td class="n">${money(l.r)}${l.dis ? ' −' + num(l.dis) : ''}</td><td class="n">${num(l.g)}%</td><td class="n">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>${i.lines.map(l => `<tr><td>${esc(l.n)}</td><td class="n">${num(l.q)} ${esc(l.u)}</td><td class="n">${money(+l.q ? l.amt / l.q : l.r)}</td><td class="n">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>
 <div class="tot" style="margin-top:10px"><div>Taxable</div><div>${money(i.taxable)}</div>${i.igst ? `<div>IGST</div><div>${money(i.igst)}</div>` : `<div>CGST</div><div>${money(i.cgst)}</div><div>SGST</div><div>${money(i.sgst)}</div>`}<div>Round off</div><div>${money(i.ro)}</div></div>
 <div class="grand"><span>Total</span>${money(i.total)}</div><p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${i.rcv ? ' · Received ' + money(i.rcv) + ' (' + esc(i.mode) + ')' : ''}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
 }
@@ -279,14 +279,11 @@ async function pdfInvoice(i) {
   const Rt = [['Invoice No', i.no], ['Date', dmy(i.d)], ['Place of supply', i.pos || co.state], i.veh && ['Vehicle', i.veh]].filter(Boolean); Rt.forEach(([a, b], k) => { doc.text(a + ':', Wd - m - 48, y + k * 4); doc.text(String(b), Wd - m, y + k * 4, { align: 'right' }) });
   y += Math.max(L.length * 4 + 4, Rt.length * 4) + 2; const inter = !!i.igst;
   doc.autoTable({ startY: y, margin: { left: m, right: m }, theme: 'grid', styles: { fontSize: sm ? 6.5 : 8, cellPadding: 1.4, lineColor: [180, 180, 180] }, headStyles: { fillColor: [35, 70, 200], textColor: 255 },
-    head: [['#', 'Item', 'HSN', 'Qty', 'Rate', 'Disc', 'Taxable', 'GST%', inter ? 'IGST' : 'CGST+SGST', 'Amount']],
-    body: i.lines.map((l, k) => [k + 1, l.n, l.hsn || '', num(l.q) + ' ' + l.u, R(l.r), l.dis ? R(l.dis) : '', R(l.tv), num(l.g), R(l.tx), R(l.amt)]),
-    columnStyles: { 0: { cellWidth: 6 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right', fontStyle: 'bold' } } });
+    head: [['#', 'Item', 'HSN', 'Qty', 'Rate (incl. GST)', 'Amount']],
+    body: i.lines.map((l, k) => [k + 1, l.n, l.hsn || '', num(l.q) + ' ' + l.u, R(+l.q ? l.amt / l.q : l.r), R(l.amt)]),
+    columnStyles: { 0: { cellWidth: 6 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } } });
   y = doc.lastAutoTable.finalY + 4;
-  const rates = {}; i.lines.forEach(l => { const o = rates[l.g] ??= { tv: 0, tx: 0 }; o.tv += +l.tv; o.tx += +l.tx });
-  doc.autoTable({ startY: y, margin: { left: m, right: Wd / 2 + 2 }, theme: 'grid', styles: { fontSize: sm ? 6 : 7.5, cellPadding: 1.2 }, headStyles: { fillColor: [235, 238, 250], textColor: 20 },
-    head: [inter ? ['GST%', 'Taxable', 'IGST'] : ['GST%', 'Taxable', 'CGST', 'SGST']], body: Object.entries(rates).map(([g, o]) => inter ? [g + '%', R(o.tv), R(o.tx)] : [g + '%', R(o.tv), R(o.tx / 2), R(o.tx / 2)]), columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
-  const ly = doc.lastAutoTable.finalY;
+  const ly = y;
   const T = [['Taxable value', R(i.taxable)], ...(inter ? [['IGST', R(i.igst)]] : [['CGST', R(i.cgst)], ['SGST', R(i.sgst)]]), ['Round off', R(i.ro)]];
   doc.setFontSize(sm ? 7.5 : 9); T.forEach(([a, b], k) => { doc.text(a, Wd / 2 + 8, y + 4 + k * 4.5); doc.text(b, Wd - m, y + 4 + k * 4.5, { align: 'right' }) });
   const ty = y + 4 + T.length * 4.5; doc.setFillColor(255, 225, 77); doc.rect(Wd / 2 + 6, ty - 1, Wd / 2 - 6 - m, 8, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(sm ? 9 : 11); doc.text('Grand Total', Wd / 2 + 8, ty + 4.5); doc.text('Rs. ' + R(i.total), Wd - m - 2, ty + 4.5, { align: 'right' });
