@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Adarsh Billing</string>
+    <string name="title_activity_main">Adarsh Billing</string>
+    <string name="package_name">com.adarshtraders.billing</string>
+    <string name="custom_url_scheme">com.adarshtraders.billing</string>
+</resources>
