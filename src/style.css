@@ -100,3 +100,19 @@ body{padding-top:env(safe-area-inset-top)}
 .netpill.off{background:light-dark(#fde8e8,#3a1d1d);color:var(--red)}
 .netpill.wait,.netpill.sync{background:light-dark(#fff4d6,#3a3216);color:light-dark(#8a5a00,#ffd36b)}
 @media(max-width:899px){.netpill{position:fixed;top:calc(8px + env(safe-area-inset-top));right:8px;margin:0;z-index:25;box-shadow:0 2px 8px rgb(0 0 0/.12)}}
+.cchips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.cchip{flex:none;scroll-snap-align:start;border:1px solid var(--line);background:var(--sh);border-radius:99px;padding:8px 14px;min-height:40px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.cchip.on{background:var(--blue);color:var(--onb);border-color:var(--blue)}
+.cchip .cnt{background:var(--yel);color:#15171c;border-radius:99px;font-size:12px;font-weight:700;padding:0 7px;line-height:18px}
+.blist{display:grid;border-top:1px solid var(--line);max-height:60vh;overflow:auto}
+.brow{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line)}
+.brow.has{background:var(--soft)}
+.brow .t{flex:1}.brow .t b{display:block;font-weight:500;overflow-wrap:anywhere}.brow .t small{font-size:13px}
+.step{display:flex;align-items:center;gap:4px;flex:none}
+.step button{width:40px;height:40px;border:1px solid var(--line);background:var(--sh);border-radius:8px;font-size:20px;font-weight:600;cursor:pointer;color:var(--blue)}
+.step input{width:58px;min-height:40px;text-align:center;padding:4px;font-weight:600}
+.arr{display:grid;gap:4px;margin-top:6px;max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px}
+.arow{display:flex;align-items:center;gap:4px;padding:2px 4px;border-radius:8px}
+.arow.on{background:var(--soft)}
+.arow .aname{flex:1;text-align:left;border:0;background:none;padding:6px 4px;font:inherit;color:inherit;cursor:pointer;overflow-wrap:anywhere}
+.arow .btn.sm{min-height:34px;padding:4px 10px}

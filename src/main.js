@@ -47,7 +47,7 @@ const isOwner = () => S.me?.role === 'owner';
 const staffName = id => (id && S.staff[id]?.name) || '';
 
 /* ---------- data mapping ---------- */
-const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0 });
+const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0 });
 const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, sbal: r.saleson_balance, on: r.active ? 1 : 0 });
 const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, mode: r.mode, note: r.note, x: r.cancelled, by: r.created_by, ts: r.created_at });
 
@@ -62,15 +62,16 @@ async function loadMaster(force) {
   try { await loadMasterNet() } catch (e) { if (isRetryable(e) && useCache()) { S.offline = true; return } throw e }
 }
 async function loadMasterNet() {
-  const [co, st, it, cu, su] = await Promise.all([
+  const [co, st, it, cu, su, ca] = await Promise.all([
     sb.from('company').select('*').eq('id', 1).single(),
     sb.from('staff').select('*'),
-    fetchAll('items', '*', q => q.order('id')), fetchAll('customers', '*', q => q.order('id')), fetchAll('suppliers', '*', q => q.order('id'))]);
+    fetchAll('items', '*', q => q.order('id')), fetchAll('customers', '*', q => q.order('id')), fetchAll('suppliers', '*', q => q.order('id')), sb.from('categories').select('*').order('sort_order')]);
   if (co.error) throw co.error;
   S.co = co.data; S.staff = Object.fromEntries((st.data || []).map(s => [s.id, s]));
   S.items = Object.fromEntries(it.map(r => [String(r.id), mItem(r)]));
   S.cust = Object.fromEntries(cu.map(r => [String(r.id), mParty(r)]));
   S.sup = Object.fromEntries(su.map(r => [String(r.id), mParty(r)]));
+  S.cats = ca.error ? (S.cats || []) : ca.data;
   S.lastMaster = Date.now(); S.offline = false;
   saveCache(); applyPending();
 }
@@ -98,10 +99,10 @@ const getOutbox = () => lsGet('outbox_' + uid()) || [];
 const setOutbox = a => lsSet('outbox_' + uid(), a);
 const getPool = () => lsGet('pool_' + uid()) || [];
 const setPool = a => lsSet('pool_' + uid(), a);
-function saveCache() { lsSet('cache_' + uid(), { co: S.co, staff: S.staff, items: S.items, cust: S.cust, sup: S.sup, at: Date.now() }) }
+function saveCache() { lsSet('cache_' + uid(), { co: S.co, staff: S.staff, items: S.items, cust: S.cust, sup: S.sup, cats: S.cats, at: Date.now() }) }
 function useCache() {
   const c = lsGet('cache_' + uid()); if (!c || !c.co) return false;
-  S.co = c.co; S.staff = c.staff || {}; S.items = c.items || {}; S.cust = c.cust || {}; S.sup = c.sup || {}; S.cacheAt = c.at;
+  S.co = c.co; S.staff = c.staff || {}; S.items = c.items || {}; S.cust = c.cust || {}; S.sup = c.sup || {}; S.cats = c.cats || []; S.cacheAt = c.at;
   applyPending(); return true;
 }
 function applyPending() {
@@ -254,7 +255,7 @@ function vBill() {
   <div>${c ? pickedChip('cust', c) : `<label class="f">Customer<div class="drop"><input id="cq" placeholder="Search shop name or mobile" autocomplete="off" data-search="cust"><div class="res" id="cqr"></div></div></label><div class="row" style="margin-top:6px">${counterChips()}<button class="btn sm" data-act="editparty" data-kind="cust">+ New customer</button></div>`}</div>
   <div class="row"><label class="f grow">Date<input type="date" id="bd" value="${esc(d.d)}" data-bf="d"></label><label class="f grow">Vehicle no.<input id="bveh" value="${esc(d.veh)}" data-bf="veh" placeholder="Optional"></label></div></div>
  ${linesTable(d, 'bill')}
- <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label></div>
+ <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label>${browser()}</div>
 <div class="sheet"><div class="grid2"><div><div class="row"><label class="f grow">Received now (₹)<input id="brcv" inputmode="decimal" value="${esc(d.rcv)}" data-bf="rcv" placeholder="0"></label><label class="f grow">Mode<select id="bmode" data-bf="mode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option${d.mode === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label></div><label class="f" style="margin-top:10px">Note on bill<input id="bnote" value="${esc(d.note)}" data-bf="note" placeholder="Optional"></label></div>
 <div id="tots"></div></div>
 <div class="row" style="margin-top:14px;justify-content:flex-end">${NATIVE ? '' : `<label class="row mut" style="gap:6px;margin-right:auto"><input type="checkbox" id="autoprint" ${lsGet('autoprint') ? 'checked' : ''} style="width:20px;min-height:20px"> Print on thermal printer after saving</label>`}<button class="btn" data-act="clearbill">Clear</button><button class="btn p" data-act="savebill" id="sbb">Save bill</button></div></div>`
@@ -266,7 +267,7 @@ function vPurchase() {
  <div>${s ? pickedChip('sup', s) : `<label class="f">Supplier<div class="drop"><input id="sq" placeholder="Search supplier" autocomplete="off" data-search="sup"><div class="res" id="sqr"></div></div></label><div class="row" style="margin-top:6px"><button class="btn sm" data-act="editparty" data-kind="sup">+ New supplier</button></div>`}</div>
  <div class="row"><label class="f grow">Date<input type="date" id="pd" value="${esc(d.d)}" data-pf="d"></label><label class="f grow">Supplier bill no.<input id="pbn" value="${esc(d.billno)}" data-pf="billno"></label></div></div>
  ${linesTable(d, 'pur')}
- <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label></div>
+ <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label>${browser()}</div>
 <div class="sheet"><div class="grid2"><label class="f">Note<input id="pnote" value="${esc(d.note)}" data-pf="note"></label><div id="tots"></div></div>
 <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" data-act="clearpur">Clear</button><button class="btn p" data-act="savepur" id="spb">Save purchase</button></div></div>`
 }
@@ -285,7 +286,58 @@ function updTotals() {
   el.innerHTML = `<div class="tot"><div>Taxable value</div><div>${money(t.taxable)}</div>${t.inter ? `<div>IGST</div><div>${money(t.igst)}</div>` : `<div>CGST</div><div>${money(t.cgst)}</div><div>SGST</div><div>${money(t.sgst)}</div>`}<div>Round off</div><div>${money(t.ro)}</div></div><div class="grand"><span>Total</span>${money(t.total)}</div>${rcv ? `<p class="mut" style="text-align:right;margin:6px 0 0">Balance on this bill: ${money(t.total - rcv)}</p>` : ''}`;
   if (S.view === 'bill') lsSet('draft', S.draft); else lsSet('pdraft', S.pdraft);
 }
-function searchItems(q) { q = q.trim().toLowerCase(); if (!q) return []; const ws = q.split(/\s+/); return Object.values(S.items).filter(i => i.on !== 0 && ws.every(w => (i.n + ' ' + (i.cat || '')).toLowerCase().includes(w))).sort((a, b) => (b.st > 0) - (a.st > 0) || a.n.localeCompare(b.n)).slice(0, 12) }
+/* ---------- category order (set by owner, same for all staff) ---------- */
+function catNames() {
+  const used = new Set(Object.values(S.items).filter(i => i.on !== 0).map(i => i.cat || ''));
+  const ordered = (S.cats || []).map(c => c.name).filter(n => used.has(n));
+  const rest = [...used].filter(n => n && !ordered.includes(n)).sort();
+  return [...ordered, ...rest, ...(used.has('') ? [''] : [])];
+}
+function itemCmp(a, b) {
+  const m = S._catm && S._catmFor === S.cats ? S._catm : (S._catmFor = S.cats, S._catm = Object.fromEntries(catNames().map((n, k) => [n, k])));
+  return (m[a.cat || ''] ?? 999) - (m[b.cat || ''] ?? 999) || (a.so || 0) - (b.so || 0) || a.n.localeCompare(b.n);
+}
+const catLabel = c => c || 'Other';
+function browser() {
+  const cats = catNames(); if (!cats.length) return '';
+  let sel = S.bcat ?? lsGet('bcat'); if (!cats.includes(sel)) sel = cats[0];
+  const pur = S.view === 'purchase', d = curDraft();
+  const items = Object.values(S.items).filter(i => i.on !== 0 && (i.cat || '') === sel).sort(itemCmp);
+  const inBill = c => d.lines.filter(l => (S.items[l.iid]?.cat || '') === c).length;
+  return `<div class="browse"><div class="row" style="justify-content:space-between;margin:14px 0 8px"><b>Browse by category</b>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
+<div class="cchips">${cats.map(c => { const n = inBill(c); return `<button class="cchip ${c === sel ? 'on' : ''}" data-act="bcat" data-k="${esc(c)}">${esc(catLabel(c))}${n ? `<span class="cnt">${n}</span>` : ''}</button>` }).join('')}</div>
+<div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}"><div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${num(i.st)} ${esc(i.u)} · ${money(pur ? i.pp : i.sp)}</small></div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
+}
+function setQty(id, q) {
+  const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft(); q = Math.max(0, r2(+q || 0));
+  const k = d.lines.findIndex(l => l.iid === id);
+  if (!q) { if (k >= 0) d.lines.splice(k, 1) }
+  else if (k >= 0) d.lines[k].q = q;
+  else d.lines.push(pur ? { iid: id, n: it.n, u: it.u, g: it.g, inc: 0, q, r: it.pp } : { iid: id, n: it.n, u: it.u, mrp: it.mrp, g: it.g, inc: it.inc, q, r: it.sp, dis: '' });
+  render();
+}
+function arrangeDlg() {
+  const A = S._arr = { cats: catNames(), sel: null, items: {} };
+  A.cats.forEach(c => A.items[c] = Object.values(S.items).filter(i => (i.cat || '') === c).sort(itemCmp).map(i => i.id));
+  A.sel = A.cats[0]; drawArrange(); dlg.hidden = false;
+}
+function drawArrange() {
+  const A = S._arr, ids = A.items[A.sel] || [];
+  const mv = (act, k, n, extra = '') => `<button class="btn sm" data-act="${act}" data-k="${k}" data-d="-1" ${k === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="btn sm" data-act="${act}" data-k="${k}" data-d="1" ${k === n - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>${extra}`;
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Arrange order</h2><button class="btn sm" data-act="close">Close</button></div>
+<p class="mut">Staff see categories and items in this order when billing. Tap a category to arrange its items.</p>
+<div class="grid2"><div><b>Categories</b><div class="arr">${A.cats.map((c, k) => `<div class="arow ${c === A.sel ? 'on' : ''}"><button class="aname" data-act="arrsel" data-k="${k}">${esc(catLabel(c))} <small class="mut">${A.items[c].length}</small></button>${mv('arrcat', k, A.cats.length)}</div>`).join('')}</div></div>
+<div><b>Items in ${esc(catLabel(A.sel))}</b><div class="arr">${ids.map((id, k) => `<div class="arow"><span class="aname">${esc(S.items[id]?.n)}${S.items[id]?.on === 0 ? ' <span class="tag x">Inactive</span>' : ''}</span>${mv('arritem', k, ids.length, k ? `<button class="btn sm" data-act="arrtop" data-k="${k}" aria-label="Move to top">Top</button>` : '')}</div>`).join('')}</div></div></div>
+<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-act="close">Cancel</button><button class="btn p" data-act="arrsave" id="arrsave">Save order</button></div>`;
+}
+async function saveArrange() {
+  const A = S._arr; $('#arrsave').disabled = true;
+  const p = { categories: A.cats.filter(Boolean), items: A.cats.flatMap(c => A.items[c]).map(Number) };
+  const { error } = await sb.rpc('save_display_order', { p });
+  if (error) { $('#arrsave').disabled = false; return toast('Not saved: ' + errMsg(error)) }
+  S.lastMaster = 0; await loadMaster(true); toast('Order saved — staff see it next time their app refreshes'); closeDlg();
+}
+function searchItems(q) { q = q.trim().toLowerCase(); if (!q) return []; const ws = q.split(/\s+/); return Object.values(S.items).filter(i => i.on !== 0 && ws.every(w => (i.n + ' ' + (i.cat || '')).toLowerCase().includes(w))).sort((a, b) => (b.st > 0) - (a.st > 0) || itemCmp(a, b)).slice(0, 12) }
 function searchParty(kind, q) { q = q.trim().toLowerCase(); if (!q) return []; const ws = q.split(/\s+/); return Object.values(kind === 'sup' ? S.sup : S.cust).filter(c => c.on !== 0 && ws.every(w => (c.n + ' ' + (c.m || '') + ' ' + (c.r || '')).toLowerCase().includes(w))).slice(0, 12) }
 function showResults(inp) {
   const kind = inp.dataset.search, box = document.getElementById(inp.id + 'r'); if (!box) return;
@@ -481,11 +533,11 @@ function editParty(kind, id) {
 
 /* ---------- items ---------- */
 function vItems() {
-  const q = (S.q.items || '').toLowerCase().trim(), cats = [...new Set(Object.values(S.items).map(i => i.cat).filter(Boolean))].sort();
-  const rows = Object.values(S.items).filter(i => (S.showOff || i.on !== 0) && (!S.cat || i.cat === S.cat) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '') + ' ' + (i.hsn || '')).toLowerCase().includes(w)))).sort((a, b) => a.n.localeCompare(b.n));
+  const q = (S.q.items || '').toLowerCase().trim(), cats = catNames().filter(Boolean);
+  const rows = Object.values(S.items).filter(i => (S.showOff || i.on !== 0) && (!S.cat || i.cat === S.cat) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '') + ' ' + (i.hsn || '')).toLowerCase().includes(w)))).sort(itemCmp);
   const val = rows.reduce((s, i) => s + (i.st > 0 ? i.st * i.pp : 0), 0);
   return `<h1>Items</h1><p class="sub">${rows.length} items · stock value ${rup(val)} at purchase rate</p>
-<div class="row" style="margin-bottom:12px"><input id="itq" class="grow" placeholder="Search item, brand or HSN" value="${esc(S.q.items || '')}" data-q="items"><select id="icat" style="max-width:200px"><option value="">All categories</option>${cats.map(c => `<option${S.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label><button class="btn p" data-act="edititem">+ New item</button></div>
+<div class="row" style="margin-bottom:12px"><input id="itq" class="grow" placeholder="Search item, brand or HSN" value="${esc(S.q.items || '')}" data-q="items"><select id="icat" style="max-width:200px"><option value="">All categories</option>${cats.map(c => `<option${S.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label>${isOwner() ? '<button class="btn" data-act="arrange">Arrange order</button>' : ''}<button class="btn p" data-act="edititem">+ New item</button></div>
 <div class="sheet"><div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="n">Stock</th><th class="n">Sell rate</th><th class="n">Purchase</th><th class="n">GST</th></tr></thead><tbody>${rows.slice(0, 200).map(i => `<tr data-act="edititem" data-id="${esc(i.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}<br><small class="mut">${esc(i.cat || '')}${i.hsn ? ' · HSN ' + esc(i.hsn) : ''}</small></td><td class="n ${i.st <= 0 ? 'due' : ''}">${num(i.st)} ${esc(i.u)}</td><td class="n">${money(i.sp)}</td><td class="n">${money(i.pp)}</td><td class="n">${num(i.g)}%</td></tr>`).join('')}</tbody></table></div>${rows.length > 200 ? `<p class="mut">Showing 200 of ${rows.length}. Search to narrow.</p>` : ''}</div>`
 }
 function editItem(id) {
@@ -639,6 +691,12 @@ document.addEventListener('click', async e => {
     case 'syncnow': if (!navigator.onLine) return toast('No internet connection — entries will sync when you are back online'); await syncNow(); if (!getOutbox().length) toast('Everything is synced'); return;
     case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
     case 'additem': return addItem(ds.id);
+    case 'bcat': S.bcat = ds.k; lsSet('bcat', ds.k); render(); return;
+    case 'bstep': { const l = curDraft().lines.find(x => x.iid === ds.id); return setQty(ds.id, (l ? +l.q || 0 : 0) + +ds.d) }
+    case 'arrange': return arrangeDlg();
+    case 'arrsel': S._arr.sel = S._arr.cats[+ds.k]; return drawArrange();
+    case 'arrcat': case 'arritem': case 'arrtop': { const A = S._arr, arr = a === 'arrcat' ? A.cats : A.items[A.sel], k = +ds.k, j = a === 'arrtop' ? 0 : k + +ds.d; if (j < 0 || j >= arr.length) return; const [x] = arr.splice(k, 1); arr.splice(j, 0, x); return drawArrange() }
+    case 'arrsave': return saveArrange();
     case 'pick': {
       if (!dlg.hidden && $('#payf')) { S._payP = ds.id; $('#paypick').innerHTML = payChip(ds.kind, partyOf(ds.kind, ds.id)); $('#pamt')?.focus(); return }
       if (ds.kind === 'sup') S.pdraft.sid = ds.id; else S.draft.cid = ds.id; render(); $('#iq')?.focus(); return
@@ -682,6 +740,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
   if (ds.search) return showResults(t);
+  if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; return updTotals() }
   if (ds.bf) { S.draft[ds.bf] = t.value; return updTotals() }
   if (ds.pf) { S.pdraft[ds.pf] = t.value; return updTotals() }
