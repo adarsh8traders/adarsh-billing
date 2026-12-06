@@ -178,7 +178,7 @@ function render() {
   if (S.view === 'bill' || S.view === 'purchase') updTotals();
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || S.view === 'bill' || S.view === 'purchase') return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -252,7 +252,7 @@ function vHome() {
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)}</span></div>
 <div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
-<div class="tiles">${tile('bill', 'New bill')}${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
 ${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
   return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
@@ -296,7 +296,7 @@ function linesTable(d, mode) {
   if (!d.lines.length) return '<p class="empty">No items yet — search below to add.</p>';
   return `<div class="scroll"><table class="lines stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">${mode === 'pur' ? 'Rate (excl. GST)' : 'Rate'}</th>${mode === 'pur' ? '' : '<th class="n">Disc/unit</th>'}<th class="n">GST</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.lines.map((l, i) => { const it = S.items[l.iid]; const warn = mode === 'bill' && it && (+l.q || 0) > it.st ? `<small class="due"> · stock ${num(it.st)}</small>` : ''; return `<tr><td class="nm"><b style="font-weight:500">${esc(l.n)}</b><br><small class="mut">${esc(l.u)}${l.mrp ? ' · MRP ' + num(l.mrp) : ''}${mode === 'bill' && l.inc ? ' · rate incl. GST' : ''}</small>${warn}</td><td class="n"><input inputmode="decimal" id="lq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" style="max-width:80px"></td><td class="n"><input inputmode="decimal" id="lr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" style="max-width:100px"></td>${mode === 'pur' ? '' : `<td class="n"><input inputmode="decimal" id="ld${i}" data-li="${i}" data-lf="dis" value="${esc(l.dis || '')}" placeholder="0" style="max-width:80px"></td>`}<td class="n">${num(l.g)}%</td><td class="n" id="la${i}"></td><td><button class="x" data-act="rmline" data-i="${i}" aria-label="Remove">×</button></td></tr>` }).join('')}</tbody></table></div>`
 }
-const curDraft = () => S.view === 'purchase' ? S.pdraft : S.draft;
+const curDraft = () => S.view === 'purchase' ? S.pdraft : (S.view === 'sale' || S.view === 'cart') && S.editInv ? S.edraft : S.draft;
 function draftPos() { const d = curDraft(); const p = S.view === 'purchase' ? S.sup[d.sid] : S.cust[d.cid]; return p?.pos }
 function updTotals() {
   const d = curDraft(); if (!d) return; const t = calc({ lines: d.lines, pos: draftPos() });
@@ -381,7 +381,7 @@ async function saveBill() {
     const { data, error } = await sb.rpc('create_invoice', { p });
     if (error) { if (isRetryable(error)) return saveBillOffline(p, d, c, lines); throw error }
     const inv = mInv(data); S.draft = blankBill(); lsSet('draft', null); busy = false; toast('Bill ' + inv.no + ' saved');
-    S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); openInvoice(inv); if (!NATIVE && lsGet('autoprint')) printThermal(inv);
+    S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); (S.flow === 'cart' ? showSaved(inv) : openInvoice(inv)); S.flow = ''; if (!NATIVE && lsGet('autoprint')) printThermal(inv);
   } catch (e) { busy = false; const bb = $('#sbb'); if (bb) { bb.disabled = false; bb.textContent = 'Save bill' } toast('Not saved: ' + errMsg(e)) }
 }
 async function saveBillOffline(p, d, c, lines) {
@@ -394,7 +394,7 @@ async function saveBillOffline(p, d, c, lines) {
   setOutbox([...getOutbox(), { type: 'bill', ref: p.client_ref, p, inv, at: Date.now() }]); useCache();
   S.draft = blankBill(); lsSet('draft', null); busy = false;
   toast(n ? `Bill ${inv.no} saved on this phone — it will sync when online` : 'Saved on this phone. No offline bill numbers left — the number is given when it syncs');
-  S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); render(); openInvoice(inv); if (!NATIVE && lsGet('autoprint') && n) printThermal(inv);
+  S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); render(); (S.flow === 'cart' ? showSaved(inv) : openInvoice(inv)); S.flow = ''; if (!NATIVE && lsGet('autoprint') && n) printThermal(inv);
 }
 async function savePur() {
   if (busy) return; const d = S.pdraft, s = S.sup[d.sid];
@@ -408,6 +408,77 @@ async function savePur() {
   } catch (e) { busy = false; const b = $('#spb'); if (b) b.disabled = false; toast('Not saved: ' + errMsg(e)) }
 }
 
+/* ---------- shop → new sale → review cart (phone flow) ---------- */
+function vParty() {
+  const c = S.cust[S.pid]; if (!c) return '<p class="empty">Shop not found.</p>';
+  const tel = String(c.m || '').replace(/\D/g, '').slice(-10);
+  return `<div class="phero"><b>${esc(c.n)}</b>${c.m ? `<span>${esc(c.m)}</span>` : ''}${c.r ? `<span class="rtag inv">${esc(c.r)}</span>` : ''}<div class="pdue">₹ <b>${num(c.bal || 0)}</b> <span>${(c.bal || 0) >= 0 ? 'Dues' : 'Advance'}</span></div></div>
+<div class="pacts"><button data-act="editparty" data-kind="cust" data-id="${esc(c.id)}"><span class="ring">✎</span>Edit</button>${tel.length === 10 ? `<a href="tel:${tel}"><span class="ring">☎</span>Call</a><a href="https://wa.me/91${tel}" target="_blank" rel="noopener"><span class="ring">✉</span>WhatsApp</a>` : ''}</div>
+<div class="tiles ptiles"><button class="tile" data-act="startsale" data-id="${esc(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}<path d="M17 15v6M14 18h6"/></svg><span>New sale</span></button>
+<button class="tile" data-act="newpay" data-k="in" data-id="${esc(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.payments}</svg><span>Payment in</span></button>
+<button class="tile" data-act="openparty" data-kind="cust" data-id="${esc(c.id)}" data-ledger="1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bills}</svg><span>Transactions</span></button></div>
+${S.draft?.cid === c.id && S.draft.lines.length ? `<div class="sheet" style="margin:0 14px"><b>Unsaved sale for this shop</b><p class="mut" style="margin:4px 0 8px">${S.draft.lines.length} items waiting in the cart.</p><button class="btn p" data-go="cart">Open cart</button></div>` : ''}`;
+}
+function startSale(cid) {
+  S.editInv = null; S.flow = 'cart';
+  if (!(S.draft && S.draft.cid === cid)) { S.draft = blankBill(); S.draft.cid = cid; lsSet('draft', S.draft) }
+  S.pick = ''; go('sale');
+}
+const cartCount = d => ({ n: d.lines.filter(l => +l.q > 0).length, q: r2(d.lines.reduce((s, l) => s + (+l.q || 0), 0)) });
+function vSale() {
+  const d = curDraft(), c = S.cust[d?.cid]; if (!d || !c) return '<p class="empty">Pick a shop first.</p>';
+  const q = (S.q.sale || '').toLowerCase().trim(), cats = catNames(), sc = S.scat ?? '';
+  const rows = Object.values(S.items).filter(i => i.on !== 0 && (!sc || (i.cat || '') === (sc === '__other' ? '' : sc)) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '')).toLowerCase().includes(w)))).sort(itemCmp);
+  const k = cartCount(d);
+  return `<p class="psub">${S.editInv ? 'Editing bill · ' : ''}${esc(c.n)}</p>
+<div class="tool"><input id="sq2" class="grow" placeholder="Search product" value="${esc(S.q.sale || '')}" data-q="sale"></div>
+<div class="cchips"><button class="cchip ${!sc ? 'on' : ''}" data-act="scat" data-k="">All</button>${cats.map(x => `<button class="cchip ${sc === (x || '__other') ? 'on' : ''}" data-act="scat" data-k="${esc(x || '__other')}">${esc(catLabel(x))}</button>`).join('')}</div>
+<div class="ilist sale">${rows.slice(0, 200).map(i => { const l = d.lines.find(x => x.iid === i.id); const qv = l ? l.q : ''; return `<div class="srow ${qv ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><div class="sinfo">${i.mrp ? `<span><small>MRP</small>${money(i.mrp)}</span>` : ''}<span><small>Rate</small>${money(i.sp)}</span><span><small>Stock</small>${i.st <= 0 ? '<span class="sout">Stock out</span>' : `${num(i.st)} ${esc(i.u)}`}</span></div></div><div class="sq"><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(qv)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><small>${esc(i.u)}</small></div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
+${rows.length > 200 ? '<p class="mut">Showing 200. Search or pick a category.</p>' : ''}
+<div class="cartbar"><button class="btn p wide" data-go="cart"><span>${k.n} Items | ${num(k.q)} Qty</span><span>View cart 🛒</span></button></div>`;
+}
+function vCart() {
+  const d = curDraft(), c = S.cust[d?.cid]; if (!d || !c) return '<p class="empty">Pick a shop first.</p>';
+  const t = calc({ lines: d.lines, pos: c.pos }), k = cartCount(d);
+  return `<p class="psub">${S.editInv ? 'Editing bill ' + esc(S.editNo || '') + ' · ' : ''}${esc(c.n)}</p>
+<details class="gd"><summary>General details</summary><div class="grid2" style="padding:10px 0"><label class="f">Date<input type="date" id="cdate" value="${esc(d.d)}" data-cf="d" ${S.editInv ? 'disabled' : ''}></label><label class="f">Vehicle no.<input id="cveh" value="${esc(d.veh || '')}" data-cf="veh" placeholder="Optional"></label></div></details>
+<div class="ghead"><b>Items</b><button class="linkbtn" data-go="sale">+ Add item</button></div>
+<div class="clist">${d.lines.map((l, i) => { const tl = t.lines[i]; return `<div class="crow"><div class="t"><b>${esc(l.n)}</b><span class="mut">₹ <input class="rin" id="cr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" inputmode="decimal" aria-label="Rate"> / ${esc(l.u)}</span><button class="rm" data-act="rmline" data-i="${i}">🗑 REMOVE</button></div><div class="cq"><div class="step big"><button data-act="cstep" data-i="${i}" data-d="-1" aria-label="Less">−</button><input id="cq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" inputmode="decimal" aria-label="Quantity"><button data-act="cstep" data-i="${i}" data-d="1" aria-label="More">+</button></div><b class="ltot">${money(tl.amt)}</b></div></div>` }).join('') || '<p class="empty">Cart is empty. Tap + Add item.</p>'}</div>
+<div class="pd"><h2>Payment details</h2><div class="tot" style="max-width:none"><div>Taxable amount</div><div>${money(t.taxable)}</div>${t.inter ? `<div>IGST</div><div>${money(t.igst)}</div>` : `<div>CGST</div><div>${money(t.cgst)}</div><div>SGST</div><div>${money(t.sgst)}</div>`}${t.ro ? `<div>Round off</div><div>${money(t.ro)}</div>` : ''}<div><b style="color:var(--ink)">Total amount</b></div><div><b>${money(t.total)}</b></div></div></div>
+<label class="f" style="margin:12px 0 90px">Any instructions?<textarea id="cnote" data-cf="note" placeholder="Note printed on the bill">${esc(d.note || '')}</textarea></label>
+<div class="cartbar"><div class="cbsum"><b>${k.n} Items</b><span>${money(t.total)}</span></div><button class="btn p" id="sbb" data-act="${S.editInv ? 'updbill' : 'cartsave'}">${S.editInv ? 'Update' : 'Save'}</button></div>`;
+}
+function startEdit(i) {
+  if (S.offline || !navigator.onLine) return toast('Editing a bill needs internet');
+  S.editInv = i.id; S.editNo = i.no; S.flow = 'cart';
+  S.edraft = { d: i.d, cid: i.cid, veh: i.veh || '', note: i.note || '', rcv: '', mode: 'Cash', lines: i.lines.map(l => ({ iid: String(l.iid || l.item_id), n: l.n, u: l.u, mrp: l.mrp, g: +l.g, inc: l.inc ? 1 : 0, q: +l.q, r: +l.r, dis: +l.dis || '' })) };
+  closeDlgQuiet(); go('cart');
+}
+async function updateBill() {
+  if (busy) return; const d = S.edraft; const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('A bill needs at least one item — cancel it instead');
+  busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Updating…';
+  const { data, error } = await sb.rpc('update_invoice', { p_id: S.editInv, p: { lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), note: d.note || '', vehicle: d.veh || '' } });
+  busy = false; if (error) { b.disabled = false; b.textContent = 'Update'; return toast('Not updated: ' + errMsg(error)) }
+  const inv = mInv(data); S.editInv = null; S.edraft = null; toast('Bill ' + inv.no + ' updated');
+  S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today']); render(); showSaved(inv, 'updated');
+}
+function showSaved(i, word = 'saved') {
+  curInv = i;
+  dbox.innerHTML = `<div class="saved"><div class="okc" aria-hidden="true">✓</div><p><b>Bill ${esc(i.no)} ${word}${i.pending ? ' on this phone' : ''}</b><br><span class="mut">${esc(i.cn)} · ${money(i.total)}</span></p>
+<div class="sacts">${NATIVE ? '' : '<button data-act="thermal"><span>🖨</span>Print</button>'}${!i.pending ? '<button data-act="paybill" data-id="' + i.id + '"><span>₹</span>Pay</button>' : ''}<button data-act="viewinv"><span>👁</span>View</button><button data-act="pdf"><span>↗</span>Share</button></div>
+<button class="btn" data-act="close" style="width:100%;margin-top:14px">Done</button></div>`; dlg.hidden = false;
+  if (!NATIVE && lsGet('autoprint') && !i.pending) printThermal(i);
+}
+function billStatus(i) {
+  if (i.x) return ['x', 'Cancelled']; if (i.pending) return i.err ? ['x', 'Problem'] : ['w', 'Waiting to sync'];
+  const due = r2(i.total - (i.rcv || 0)); return due <= 0 ? ['ok', 'Paid'] : (i.rcv ? ['w', 'Part paid'] : ['w', 'Pending']);
+}
+function cardInv(i) {
+  const [cls, st] = billStatus(i), due = r2(i.total - (i.rcv || 0)), tm = i.ts ? new Date(i.ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
+  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span class="tst ${cls}">● ${st}</span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span></button>
+<div class="tacts">${!i.x && !i.pending && due > 0 ? `<button data-act="paybill" data-id="${i.id}">₹ Pay</button>` : ''}<button data-act="printinv" data-id="${esc(i.id)}">🖨 ${NATIVE ? 'PDF' : 'Print'}</button><button data-act="shareinv" data-id="${esc(i.id)}">↗ Share</button></div></div>`;
+}
+
 /* ---------- invoice view / pdf ---------- */
 function invHTML(i) {
   const co = S.co;
@@ -419,7 +490,7 @@ function invHTML(i) {
 }
 function openInvoice(i) {
   curInv = i; const wa = String(i.cm || '').replace(/\D/g, '').slice(-10);
-  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Bill ${esc(i.no)}</h2><button class="btn sm" data-act="close">Close</button></div>${invHTML(i)}
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Bill ${esc(i.no)}</h2><div class="row">${!i.x && !i.pending ? '<button class="btn sm" data-act="editinv" aria-label="Edit bill">✎ Edit</button>' : ''}<button class="btn sm" data-act="close">Close</button></div></div>${invHTML(i)}${!i.x && !i.pending && i.total - (i.rcv || 0) > 0 ? `<div class="row" style="margin-top:10px"><span class="duetag">${money(i.total - (i.rcv || 0))} due on this bill</span><button class="btn sm" data-act="paybill" data-id="${i.id}">Receive payment</button></div>` : ''}
 <div class="row" style="margin-top:14px">${NATIVE ? '' : '<button class="btn p" data-act="thermal">Print (thermal 80 mm)</button>'}<button class="btn ${NATIVE ? 'p' : ''}" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.pending ? `<button class="btn d" data-act="discard" data-ref="${esc(i.ref)}">Discard this bill</button>` : i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>${i.pending ? `<p class="${i.err ? 'due' : 'mut'}" style="margin:10px 0 0">${i.err ? 'Could not be saved: ' + esc(i.err) + '. Fix the item or customer, or discard this bill.' : 'Saved on this phone. It will be sent to the server automatically when you are online.'}</p>` : ''}`; dlg.hidden = false
 }
 function waText(i) { return `*${S.co.name}*\nBill ${i.no} · ${dmy(i.d)}\n${i.cn}\n\n` + i.lines.map(l => `${l.n}\n  ${num(l.q)} ${l.u} × ${num(l.r)} = ${num(l.amt)}`).join('\n') + `\n\n*Total: ₹${num(i.total)}*` + (i.rcv ? `\nReceived: ₹${num(i.rcv)}` : '') }
@@ -489,9 +560,9 @@ function ask(msg, yes) {
 /* ---------- bills list ---------- */
 function vBills() {
   const inv = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null, live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0), q = (S.q.bills || '').toLowerCase();
-  return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'} · ${money(tot)}${rc ? ' · received at counter ' + money(rc) : ''}</p>
+  return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'} · ${money(tot)}${rc ? ' · received ' + money(rc) : ''}</p>
 <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no. or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
-<div class="sheet">${inv ? (inv.length ? '<div class="list">' + inv.filter(i => !q || (i.cn + ' ' + i.no + ' ' + staffName(i.by)).toLowerCase().includes(q)).map(rowInv).join('') + '</div>' : '<p class="empty">No bills on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}</div>`
+${inv ? (inv.length ? '<div class="tcards">' + inv.filter(i => !q || (i.cn + ' ' + i.no + ' ' + staffName(i.by)).toLowerCase().includes(q)).map(cardInv).join('') + '</div>' : '<p class="empty">No bills on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}`
 }
 
 /* ---------- parties ---------- */
@@ -511,7 +582,7 @@ function vParties() {
   if (k === 'cust' && S.pf === 'visited') rows = rows.filter(c => vis.has(c.id)); else if (k === 'cust' && S.pf === 'pending') rows = rows.filter(c => !vis.has(c.id));
   rows.sort(S.sort === 'bal' ? (a, b) => (b.bal || 0) - (a.bal || 0) : (a, b) => a.n.localeCompare(b.n));
   const sum = rows.reduce((s, c) => s + (c.bal || 0), 0);
-  return `<h1>Parties</h1>
+  return `<h1>Parties</h1>${S.pick === 'sale' ? '<div class="pickbar">Choose the shop for the new sale <button class="linkbtn" data-act="unpicksale">Cancel</button></div>' : ''}
 <div class="tool"><input id="pq" class="grow" placeholder="Search party" value="${esc(S.q.parties || '')}" data-q="parties"><button class="ibtn" data-act="editparty" data-kind="${k}" aria-label="Add party"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M19 8v6M16 11h6"/></svg></button></div>
 <div class="filt">${k === 'cust' ? [['all', 'All', nAll], ['visited', 'Visited', nVis], ['pending', 'Pending', nAll - nVis]].map(([f, l, n]) => `<button class="fbtn ${S.pf === f ? 'on' : ''}" data-act="pfilt" data-k="${f}">${l} <small>${n}</small></button>`).join('') : ''}
 <span class="grow"></span><div class="seg"><button class="${k === 'cust' ? 'on' : ''}" data-act="ptab" data-k="cust">Customers</button><button class="${k === 'sup' ? 'on' : ''}" data-act="ptab" data-k="sup">Suppliers</button></div></div>
@@ -627,23 +698,25 @@ function vPayments() {
 <div class="row" style="margin-bottom:12px"><input type="month" id="paym" value="${esc(S.payM)}" style="max-width:200px"><button class="btn p" data-act="newpay" data-k="in">Receive payment</button><button class="btn" data-act="newpay" data-k="out">Pay supplier</button></div>
 <div class="sheet">${S.pays || ps.length || S.offline ? (ps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Party</th><th>Mode</th><th class="n">In</th><th class="n">Out</th></tr></thead><tbody>${ps.map(p => `<tr><td>${dmy(p.date)}</td><td>${esc(p.party_name)}${p.pending ? (p.err ? '<span class="tag x">Problem</span>' : '<span class="tag">Waiting to sync</span>') : ''}<br><small class="mut">${p.err ? '<span class="due">' + esc(p.err) + '</span> · <a href="#" data-act="discard" data-ref="' + esc(String(p.id).slice(2)) + '">Discard</a> · ' : ''}${esc(p.ref || '')}${p.created_by ? ' · by ' + esc(staffName(p.created_by)) : ''}</small></td><td>${esc(p.mode)}</td><td class="n neg">${p.kind === 'in' ? money(p.amount) : ''}</td><td class="n">${p.kind === 'out' ? money(p.amount) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No payments this month.</p>') : '<p class="empty">Loading…</p>'}</div>`
 }
-function newPay(k, pid) {
+function newPay(k, pid, bill) {
   const kind = k === 'out' ? 'sup' : 'cust'; const p = pid ? partyOf(kind, pid) : null; S._payP = p ? p.id : ''; S._payK = k;
-  dbox.innerHTML = `<h2>${k === 'out' ? 'Pay supplier' : 'Receive payment'}</h2><form id="payf" class="grid2">
+  const due = bill ? r2(bill.total - (bill.rcv || 0)) : 0;
+  dbox.innerHTML = `<h2>${k === 'out' ? 'Pay supplier' : 'Receive payment'}${bill ? ` <small class="mut">for bill ${esc(bill.no)}</small>` : ''}</h2><form id="payf" class="grid2">
 <div style="grid-column:1/-1" id="paypick">${p ? payChip(kind, p) : paySearch(kind)}</div>
-<label class="f">Amount (₹)<input name="amt" id="pamt" inputmode="decimal" required></label><label class="f">Date<input type="date" name="d" value="${today()}"></label>
-<label class="f">Mode<select name="mode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option>${m}</option>`).join('')}</select></label><label class="f">Reference / note<input name="ref" placeholder="UPI ref, cheque no."></label>
+<label class="f">Amount (₹)<input name="amt" id="pamt" inputmode="decimal" required value="${due > 0 ? due : ''}"></label><label class="f">Date<input type="date" name="d" value="${today()}"></label>
+<label class="f">Mode<select name="mode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option>${m}</option>`).join('')}</select></label><label class="f">Reference / note<input name="ref" placeholder="UPI ref, cheque no." value="${bill ? 'Bill ' + esc(bill.no) : ''}"></label>
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="paysb">Save</button></div></form>`; dlg.hidden = false;
   $('#payf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const c = partyOf(kind, S._payP);
     if (!c) return toast('Choose a party'); const amt = r2(+f.amt); if (!(amt > 0)) return toast('Enter an amount');
     $('#paysb').disabled = true;
     const p = { kind: k, party_id: +c.id, amount: amt, mode: f.mode, ref: f.ref || '', date: f.d, client_ref: uuid() };
+    if (bill && !bill.pending && typeof bill.id === 'number') p.invoice_id = bill.id;
     const offline = () => { setOutbox([...getOutbox(), { type: 'pay', ref: p.client_ref, p, pay: { id: 'p_' + p.client_ref, pending: true, date: f.d, kind: k, party_name: c.n, amount: amt, mode: f.mode, ref: f.ref || '', created_by: S.me.id }, at: Date.now() }]); S.offline = true; useCache(); toast(`${money(amt)} saved on this phone — it will sync when online`); closeDlg() };
     if (S.offline || !navigator.onLine) return offline();
     const { error } = await sb.rpc('record_payment', { p });
     if (error) { if (isRetryable(error)) return offline(); $('#paysb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
-    toast(`${money(amt)} ${k === 'out' ? 'paid to' : 'received from'} ${c.n}`); closeDlgQuiet(); S.lastMaster = 0; await refresh(['master', 'pay']); render();
+    toast(`${money(amt)} ${k === 'out' ? 'paid to' : 'received from'} ${c.n}`); closeDlgQuiet(); S.lastMaster = 0; await refresh(['master', 'pay', 'day', 'today']); render();
   }
 }
 const payChip = (kind, p) => pickedChip(kind, p).replace('data-act="unpick"', 'data-act="payunpick"');
@@ -740,8 +813,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -783,7 +856,19 @@ document.addEventListener('click', async e => {
     case 'cancelinv': return curInv && cancelInv(curInv);
     case 'day': S.day = addDays(S.day, +ds.k); S.dayInv = null; render(); refresh(['day']); return;
     case 'ptab': S.ptab = ds.k; render(); return;
-    case 'openparty': return openParty(ds.kind, ds.id);
+    case 'openparty': if (ds.kind === 'cust' && !ds.ledger) { if (S.pick === 'sale') return startSale(ds.id); S.pid = ds.id; return go('party') } return openParty(ds.kind, ds.id);
+    case 'newsale': S.pick = 'sale'; S.pf = 'all'; return go('parties');
+    case 'unpicksale': S.pick = ''; return go('home');
+    case 'startsale': return startSale(ds.id);
+    case 'scat': S.scat = ds.k; render(); return;
+    case 'cstep': { const l = curDraft().lines[+ds.i]; if (!l) return; l.q = Math.max(0, r2((+l.q || 0) + +ds.d)); if (!l.q) curDraft().lines.splice(+ds.i, 1); lsSet('draft', S.draft); render(); return }
+    case 'cartsave': if (!curDraft().lines.length) return toast('Cart is empty'); S.flow = 'cart'; return saveBill();
+    case 'updbill': return updateBill();
+    case 'editinv': return curInv && startEdit(curInv);
+    case 'viewinv': return curInv && openInvoice(curInv);
+    case 'paybill': { const i = findInv(ds.id) || curInv; if (!i) return; closeDlgQuiet(); return newPay('in', i.cid, i) }
+    case 'printinv': { const i = findInv(ds.id); if (!i) return; return NATIVE ? savePdf(i) : printThermal(i) }
+    case 'shareinv': { const i = findInv(ds.id); if (!i) return; return savePdf(i) }
     case 'editparty': return editParty(ds.kind, ds.id);
     case 'billfor': if (!S.draft) S.draft = blankBill(); S.draft.cid = ds.id; closeDlgQuiet(); go('bill'); return;
     case 'newpay': closeDlgQuiet(); return newPay(ds.k, ds.id);
@@ -808,8 +893,9 @@ document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
-  if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; return updTotals() }
+  if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; if (S.view === 'cart') { clearTimeout(S._crT); S._crT = setTimeout(render, 500); if (!S.editInv) lsSet('draft', S.draft); return } return updTotals() }
   if (ds.bf) { S.draft[ds.bf] = t.value; return updTotals() }
+  if (ds.cf) { curDraft()[ds.cf] = t.value; if (!S.editInv) lsSet('draft', S.draft); return }
   if (ds.pf) { S.pdraft[ds.pf] = t.value; return updTotals() }
   if (ds.q) { S.q[ds.q] = t.value; render() }
 });
