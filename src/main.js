@@ -39,7 +39,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('o
 const S = {
   session: null, me: null, co: null, staff: {}, items: {}, cust: {}, sup: {}, loaded: false, view: 'home', authView: 'login',
   day: today(), dayInv: null, todayInv: [], payM: today().slice(0, 7), pays: null, purM: today().slice(0, 7), purs: null,
-  q: {}, ptab: 'cust', route: '', sort: 'name', cat: '', showOff: false, draft: lsGet('draft'), pdraft: lsGet('pdraft'),
+  q: {}, ptab: 'cust', route: lsGet('route') || '', pf: 'all', icat: '', sort: 'name', cat: '', showOff: false, draft: lsGet('draft'), pdraft: lsGet('pdraft'),
   rep: { t: 'sales', from: today().slice(0, 8) + '01', to: today() }, repOut: '', lastMaster: 0, offline: !navigator.onLine, syncing: false, loggedOut: false
 };
 let busy = false, curInv = null;
@@ -47,7 +47,7 @@ const isOwner = () => S.me?.role === 'owner';
 const staffName = id => (id && S.staff[id]?.name) || '';
 
 /* ---------- data mapping ---------- */
-const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0 });
+const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '' });
 const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, sbal: r.saleson_balance, on: r.active ? 1 : 0 });
 const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, mode: r.mode, note: r.note, x: r.cancelled, by: r.created_by, ts: r.created_at });
 
@@ -84,9 +84,9 @@ async function refresh(what = []) {
   try {
     await loadMaster(what.includes('master'));
     const jobs = [];
-    if (what.includes('today') || S.view === 'home') jobs.push(loadToday());
+    if (what.includes('today') || S.view === 'home' || S.view === 'parties') jobs.push(loadToday());
     if (what.includes('day') || S.view === 'bills') jobs.push(loadDay());
-    if (what.includes('pay') || S.view === 'payments' || S.view === 'home') jobs.push(loadPays());
+    if (what.includes('pay') || S.view === 'payments' || S.view === 'home' || S.view === 'parties') jobs.push(loadPays());
     if (what.includes('pur') || S.view === 'purchases') jobs.push(loadPurs());
     await Promise.all(jobs);
   } catch (e) { if (isRetryable(e)) S.offline = true; else toast('Could not load: ' + errMsg(e)) }
@@ -162,8 +162,9 @@ function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
 }
-function go(v) { S.view = v; if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); render(); window.scrollTo(0, 0); refresh() }
-addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v && v !== S.view && VIEWS[v]) { S.view = v; render(); refresh() } });
+function go(v) { if (location.hash !== '#' + v) history.pushState(null, '', '#' + v); S.view = v; render(); window.scrollTo(0, 0); refresh() }
+function back() { if (history.length > 1 && S.view !== 'home') history.back(); else go('home') }
+addEventListener('hashchange', () => { const v = location.hash.slice(1) || 'home'; if (!dlg.hidden) closeDlgQuiet(); if (v !== S.view && VIEWS[v]) { S.view = v; render(); refresh() } });
 
 /* ---------- render ---------- */
 function render() {
@@ -172,7 +173,8 @@ function render() {
   if (!S.session || !S.me) { main.innerHTML = vAuth(); return }
   if (!S.loaded) { main.innerHTML = '<p class="sub">Opening your books…</p>'; return }
   if (!S.co.imported_at && isOwner()) { main.innerHTML = vImport(); return }
-  main.innerHTML = (VIEWS[S.view] || VIEWS.home)();
+  const v = VIEWS[S.view] ? S.view : 'home';
+  main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}</div>`) + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase') updTotals();
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
@@ -229,17 +231,34 @@ function words(n) {
 }
 
 /* ---------- home ---------- */
+const TICON = {
+  bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  parties: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14c3 0 5 1.8 5 4.5"/>',
+  items: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  bills: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
+  payments: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16" cy="14.5" r="1.6"/>',
+  purchases: '<path d="M3 7h12v10H3zM15 10h4l2 3v4h-6"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
+  reports: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-11"/>',
+  more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
+};
+const tile = (v, l) => `<button class="tile" data-go="${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON[v]}</svg><span>${l}</span></button>`;
+function routeSelect(id) { const routes = [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort(); return `<select id="${id}" class="rsel" aria-label="Route"><option value="">All routes</option>${routes.map(r => `<option${S.route === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>` }
 function vHome() {
   const inv = [...pendingBills(today()), ...(S.todayInv || [])].filter(i => !i.x), sales = inv.reduce((s, i) => s + i.total, 0);
   const col = [...pendingPays(), ...(S.pays || [])].filter(p => p.date === today() && p.kind === 'in').reduce((s, p) => s + +p.amount, 0);
   const probs = getOutbox().filter(o => o.err).length;
   const out = Object.values(S.cust).reduce((s, c) => s + (c.bal > 0 ? c.bal : 0), 0);
   const low = Object.values(S.items).filter(i => i.on && i.st <= 0).length;
-  return `<h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+  const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)}</span></div>
+<div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
+${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
+<div class="tiles">${tile('bill', 'New bill')}${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
+  return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red)"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the bill or payment marked "Problem" to see why, then fix or discard it.</p></div>` : ''}${S.offline && S.cacheAt ? `<p class="mut">Working offline · stock and balances as of ${new Date(S.cacheAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} plus your offline entries.</p>` : ''}
 <div class="row" style="margin-bottom:14px"><button class="btn p" data-go="bill">+ New bill</button><button class="btn" data-act="newpay" data-k="in">Receive payment</button><button class="btn" data-go="purchase">+ Purchase entry</button></div>
-<div class="sheet"><h2>Today's bills</h2>${inv.length ? '<div class="list">' + inv.slice(0, 8).map(rowInv).join('') + '</div>' + (inv.length > 8 ? '<button class="btn sm" data-go="bills" style="margin-top:10px">See all ' + inv.length + '</button>' : '') : '<p class="empty">No bills yet today.</p>'}</div>`
+<div class="sheet"><h2>Today's bills</h2>${inv.length ? '<div class="list">' + inv.slice(0, 8).map(rowInv).join('') + '</div>' + (inv.length > 8 ? '<button class="btn sm" data-go="bills" style="margin-top:10px">See all ' + inv.length + '</button>' : '') : '<p class="empty">No bills yet today.</p>'}</div></div>`
 }
 const rowInv = i => `<button class="it" data-act="openinv" data-id="${esc(i.id)}"><span class="t"><b>${esc(i.cn)}${i.x ? '<span class="tag x">Cancelled</span>' : ''}${i.pending ? (i.err ? '<span class="tag x">Problem</span>' : '<span class="tag">Waiting to sync</span>') : ''}</b><small>${esc(i.no)} · ${i.lines.length} item${i.lines.length === 1 ? '' : 's'}${i.rcv ? ' · paid ' + rup(i.rcv) : ''}${i.by ? ' · by ' + esc(staffName(i.by)) : ''}</small></span><span class="amt">${rup(i.total)}</span></button>`;
 const findInv = id => [...pendingBills(), ...(S.dayInv || []), ...(S.todayInv || []), ...(S._led || []).map(r => r.inv).filter(Boolean)].find(i => i.id == id);
@@ -306,7 +325,7 @@ function browser() {
   const inBill = c => d.lines.filter(l => (S.items[l.iid]?.cat || '') === c).length;
   return `<div class="browse"><div class="row" style="justify-content:space-between;margin:14px 0 8px"><b>Browse by category</b>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
 <div class="cchips">${cats.map(c => { const n = inBill(c); return `<button class="cchip ${c === sel ? 'on' : ''}" data-act="bcat" data-k="${esc(c)}">${esc(catLabel(c))}${n ? `<span class="cnt">${n}</span>` : ''}</button>` }).join('')}</div>
-<div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}"><div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${num(i.st)} ${esc(i.u)} · ${money(pur ? i.pp : i.sp)}</small></div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
+<div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${num(i.st)} ${esc(i.u)} · ${money(pur ? i.pp : i.sp)}</small></div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
 }
 function setQty(id, q) {
   const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft(); q = Math.max(0, r2(+q || 0));
@@ -476,19 +495,28 @@ function vBills() {
 }
 
 /* ---------- parties ---------- */
+function visitedToday() {
+  const t = today(), v = new Set();
+  [...pendingBills(t), ...(S.todayInv || [])].forEach(i => { if (!i.x) v.add(String(i.cid)) });
+  (S.pays || []).forEach(p => { if (p.date === t && p.customer_id) v.add(String(p.customer_id)) });
+  getOutbox().forEach(o => { if (o.type === 'pay' && o.p.kind === 'in' && o.p.date === t) v.add(String(o.p.party_id)) });
+  return v;
+}
+const avatar = n => `<span class="av" aria-hidden="true">${esc((String(n || '?').trim()[0] || '?').toUpperCase())}</span>`;
 function vParties() {
-  const k = S.ptab, src = Object.values(k === 'sup' ? S.sup : S.cust), q = (S.q.parties || '').toLowerCase().trim();
-  const routes = [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort();
-  const rows = src.filter(c => (!S.route || k === 'sup' || c.r === S.route) && (!q || q.split(/\s+/).every(w => (c.n + ' ' + (c.m || '') + ' ' + (c.r || '')).toLowerCase().includes(w))));
+  const k = S.ptab, src = Object.values(k === 'sup' ? S.sup : S.cust).filter(c => c.on !== 0), q = (S.q.parties || '').toLowerCase().trim();
+  const vis = k === 'cust' ? visitedToday() : new Set();
+  let rows = src.filter(c => (!S.route || k === 'sup' || c.r === S.route) && (!q || q.split(/\s+/).every(w => (c.n + ' ' + (c.m || '') + ' ' + (c.r || '')).toLowerCase().includes(w))));
+  const nAll = rows.length, nVis = rows.filter(c => vis.has(c.id)).length;
+  if (k === 'cust' && S.pf === 'visited') rows = rows.filter(c => vis.has(c.id)); else if (k === 'cust' && S.pf === 'pending') rows = rows.filter(c => !vis.has(c.id));
   rows.sort(S.sort === 'bal' ? (a, b) => (b.bal || 0) - (a.bal || 0) : (a, b) => a.n.localeCompare(b.n));
   const sum = rows.reduce((s, c) => s + (c.bal || 0), 0);
-  return `<h1>Parties</h1><p class="sub">${rows.length} ${k === 'sup' ? 'suppliers' : 'customers'} · ${k === 'sup' ? 'you owe' : 'due'} ${rup(sum)}</p>
-<div class="row" style="margin-bottom:12px"><div class="seg"><button class="${k === 'cust' ? 'on' : ''}" data-act="ptab" data-k="cust">Customers</button><button class="${k === 'sup' ? 'on' : ''}" data-act="ptab" data-k="sup">Suppliers</button></div>
-<input id="pq" class="grow" placeholder="Search name, mobile, route" value="${esc(S.q.parties || '')}" data-q="parties">
-${k === 'cust' ? `<select id="proute" style="max-width:190px"><option value="">All routes</option>${routes.map(r => `<option${S.route === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>` : ''}
-<select id="psort" style="max-width:170px"><option value="name"${S.sort === 'name' ? ' selected' : ''}>Sort: name</option><option value="bal"${S.sort === 'bal' ? ' selected' : ''}>Sort: highest due</option></select>
-<button class="btn p" data-act="editparty" data-kind="${k}">+ New</button></div>
-<div class="sheet"><div class="list">${rows.slice(0, 150).map(c => `<button class="it" data-act="openparty" data-kind="${k}" data-id="${esc(c.id)}"><span class="t"><b>${esc(c.n)}</b><small>${esc([c.r, c.m].filter(Boolean).join(' · '))}</small></span><span class="amt ${(c.bal || 0) > 0 ? 'due' : ''}">${money(c.bal || 0)}</span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 150 ? `<p class="mut">Showing 150 of ${rows.length}. Search to narrow.</p>` : ''}</div>`
+  return `<h1>Parties</h1>
+<div class="tool"><input id="pq" class="grow" placeholder="Search party" value="${esc(S.q.parties || '')}" data-q="parties"><button class="ibtn" data-act="editparty" data-kind="${k}" aria-label="Add party"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M19 8v6M16 11h6"/></svg></button></div>
+<div class="filt">${k === 'cust' ? [['all', 'All', nAll], ['visited', 'Visited', nVis], ['pending', 'Pending', nAll - nVis]].map(([f, l, n]) => `<button class="fbtn ${S.pf === f ? 'on' : ''}" data-act="pfilt" data-k="${f}">${l} <small>${n}</small></button>`).join('') : ''}
+<span class="grow"></span><div class="seg"><button class="${k === 'cust' ? 'on' : ''}" data-act="ptab" data-k="cust">Customers</button><button class="${k === 'sup' ? 'on' : ''}" data-act="ptab" data-k="sup">Suppliers</button></div></div>
+<div class="filt">${k === 'cust' ? routeSelect('proute') : ''}<select id="psort" class="rsel"><option value="name"${S.sort === 'name' ? ' selected' : ''}>Sort: name</option><option value="bal"${S.sort === 'bal' ? ' selected' : ''}>Sort: highest due</option></select><span class="mut">${rows.length} · ${k === 'sup' ? 'you owe' : 'due'} ${rup(sum)}</span></div>
+<div class="plist">${rows.slice(0, 200).map(c => `<button class="prow" data-act="openparty" data-kind="${k}" data-id="${esc(c.id)}">${avatar(c.n)}<span class="t"><b>${esc(c.n)}</b>${c.m ? `<small>${esc(c.m)}</small>` : ''}${c.r ? `<span class="rtag">${esc(c.r)}</span>` : ''}${vis.has(c.id) ? '<span class="rtag ok">Visited today</span>' : ''}</span><span class="pamt ${(c.bal || 0) > 0 ? 'pos' : ''}">${money(c.bal || 0)}</span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 200 ? `<p class="mut" style="padding:0 4px">Showing 200 of ${rows.length}. Search to narrow.</p>` : ''}`
 }
 async function openParty(kind, id) {
   const c = partyOf(kind, id); if (!c) return;
@@ -532,30 +560,64 @@ function editParty(kind, id) {
 }
 
 /* ---------- items ---------- */
+const thumb = i => i.img ? `<img class="thumb" src="${esc(i.img)}" alt="" loading="lazy">` : `<span class="thumb ph" aria-hidden="true">${esc((i.n || '?').trim()[0] || '?')}</span>`;
+const stockTag = i => i.st <= 0 ? '<span class="sout">Stock out</span>' : `<span class="sin">Stock <b>${num(i.st)} ${esc(i.u)}</b></span>`;
 function vItems() {
-  const q = (S.q.items || '').toLowerCase().trim(), cats = catNames().filter(Boolean);
-  const rows = Object.values(S.items).filter(i => (S.showOff || i.on !== 0) && (!S.cat || i.cat === S.cat) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '') + ' ' + (i.hsn || '')).toLowerCase().includes(w)))).sort(itemCmp);
+  const q = (S.q.items || '').toLowerCase().trim(), cats = catNames();
+  const rows = Object.values(S.items).filter(i => (S.showOff || i.on !== 0) && (!S.icat || (i.cat || '') === (S.icat === '__other' ? '' : S.icat)) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '') + ' ' + (i.hsn || '')).toLowerCase().includes(w)))).sort(itemCmp);
   const val = rows.reduce((s, i) => s + (i.st > 0 ? i.st * i.pp : 0), 0);
-  return `<h1>Items</h1><p class="sub">${rows.length} items · stock value ${rup(val)} at purchase rate</p>
-<div class="row" style="margin-bottom:12px"><input id="itq" class="grow" placeholder="Search item, brand or HSN" value="${esc(S.q.items || '')}" data-q="items"><select id="icat" style="max-width:200px"><option value="">All categories</option>${cats.map(c => `<option${S.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label>${isOwner() ? '<button class="btn" data-act="arrange">Arrange order</button>' : ''}<button class="btn p" data-act="edititem">+ New item</button></div>
-<div class="sheet"><div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="n">Stock</th><th class="n">Sell rate</th><th class="n">Purchase</th><th class="n">GST</th></tr></thead><tbody>${rows.slice(0, 200).map(i => `<tr data-act="edititem" data-id="${esc(i.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}<br><small class="mut">${esc(i.cat || '')}${i.hsn ? ' · HSN ' + esc(i.hsn) : ''}</small></td><td class="n ${i.st <= 0 ? 'due' : ''}">${num(i.st)} ${esc(i.u)}</td><td class="n">${money(i.sp)}</td><td class="n">${money(i.pp)}</td><td class="n">${num(i.g)}%</td></tr>`).join('')}</tbody></table></div>${rows.length > 200 ? `<p class="mut">Showing 200 of ${rows.length}. Search to narrow.</p>` : ''}</div>`
+  return `<h1>Items</h1>
+<div class="tool"><input id="itq" class="grow" placeholder="Search product" value="${esc(S.q.items || '')}" data-q="items"><button class="ibtn solid" data-act="edititem" aria-label="New item"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+<div class="cchips"><button class="cchip ${!S.icat ? 'on' : ''}" data-act="icat" data-k="">All</button>${cats.map(c => `<button class="cchip ${S.icat === (c || '__other') ? 'on' : ''}" data-act="icat" data-k="${esc(c || '__other')}">${esc(catLabel(c))}</button>`).join('')}</div>
+<div class="filt"><span class="mut">${rows.length} items · stock value ${rup(val)}</span><span class="grow"></span><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
+<div class="ilist">${rows.slice(0, 250).map(i => `<button class="irow" data-act="edititem" data-id="${esc(i.id)}">${thumb(i)}<span class="t"><b>${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}${stockTag(i)}</span><span class="irate">${money(i.sp)}<small>${esc(i.u)}</small></span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 250 ? `<p class="mut">Showing 250 of ${rows.length}. Search or pick a category.</p>` : ''}`
 }
+const UNITS = ['PCS', 'PKT', 'BOX', 'CASE', 'OUTER', 'JAR', 'BAG', 'SHEET', 'GATTU', 'KG', 'LTR', 'DOZ'];
 function editItem(id) {
-  const i = id ? S.items[id] : { n: '', hsn: '', g: 5, u: 'PCS', mrp: 0, pp: 0, sp: 0, inc: 1, st: 0, cat: '', on: 1 };
-  const cats = [...new Set(Object.values(S.items).map(i => i.cat).filter(Boolean))].sort();
-  dbox.innerHTML = `<h2>${id ? 'Edit item' : 'New item'}</h2><form id="if" class="grid2"><label class="f" style="grid-column:1/-1">Name<input name="n" required value="${esc(i.n)}"></label>
-<label class="f">Category / brand<input name="cat" list="cl" value="${esc(i.cat)}"><datalist id="cl">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="f">Unit<input name="u" value="${esc(i.u)}"></label>
-<label class="f">HSN<input name="hsn" value="${esc(i.hsn)}"></label><label class="f">GST %<select name="g">${[0, 5, 12, 18, 28, 40].map(g => `<option${+i.g === g ? ' selected' : ''}>${g}</option>`).join('')}</select></label>
-<label class="f">Selling rate (₹)<input name="sp" inputmode="decimal" value="${esc(i.sp)}"></label><label class="f">Selling rate includes GST?<select name="inc"><option value="1"${i.inc ? ' selected' : ''}>Yes — rate includes GST</option><option value="0"${i.inc ? '' : ' selected'}>No — GST added on top</option></select></label>
-<label class="f">Purchase rate, excl. GST (₹)<input name="pp" inputmode="decimal" value="${esc(i.pp)}"></label><label class="f">MRP (₹)<input name="mrp" inputmode="decimal" value="${esc(i.mrp)}"></label>
-<label class="f">Stock in hand<input name="st" inputmode="decimal" value="${esc(i.st)}"></label><label class="f">Status<select name="on"><option value="1"${i.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${i.on === 0 ? ' selected' : ''}>Inactive (hidden from billing)</option></select></label>
-<div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p">Save</button></div></form>`; dlg.hidden = false;
+  const i = id ? S.items[id] : { n: '', hsn: '', g: 5, u: 'PKT', mrp: 0, pp: 0, sp: 0, inc: 1, st: 0, cat: S.icat && S.icat !== '__other' ? S.icat : '', on: 1, img: '' };
+  const cats = catNames().filter(Boolean), units = [...new Set([...UNITS, ...Object.values(S.items).map(x => x.u).filter(Boolean)])];
+  S._img = null; S._imgDel = false;
+  dbox.innerHTML = `<div class="sheethead"><button class="tback" data-act="close" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">Item</span></div>
+<form id="if" class="iform">
+<label class="f full">Item name *<input name="n" required value="${esc(i.n)}"></label>
+<label class="f">Sell price *<input name="sp" inputmode="decimal" required value="${esc(i.sp)}"></label>
+<label class="f">Units *<select name="u">${units.map(u => `<option${i.u === u ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+<label class="chk full"><input type="checkbox" name="inc" value="1" ${i.inc ? 'checked' : ''}> Price includes taxes</label>
+<label class="f">HSN/SAC<input name="hsn" inputmode="numeric" value="${esc(i.hsn)}"></label>
+<label class="f">Tax<select name="g">${[0, 5, 12, 18, 28, 40].map(g => `<option value="${g}"${+i.g === g ? ' selected' : ''}>GST ${g}%</option>`).join('')}</select></label>
+<label class="f">MRP<input name="mrp" inputmode="decimal" placeholder="MRP" value="${i.mrp ? esc(i.mrp) : ''}"></label>
+<label class="f">Stock (${esc(i.u)})<input name="st" inputmode="decimal" value="${esc(i.st)}"></label>
+<label class="f">Category<input name="cat" list="cl" value="${esc(i.cat)}"><datalist id="cl">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+<label class="f">Purchase price (excl. GST)<input name="pp" inputmode="decimal" value="${esc(i.pp)}"></label>
+<div class="full"><span class="flabel">Images</span><div class="imgs" id="imgs">${i.img ? `<div class="ithumb"><img src="${esc(i.img)}" alt="Item photo"><button type="button" class="idel" data-act="imgdel" aria-label="Remove photo">×</button></div>` : ''}<label class="iadd" aria-label="Add photo"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><input type="file" id="imgf" accept="image/*" hidden></label></div></div>
+${id ? `<label class="f">Status<select name="on"><option value="1"${i.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${i.on === 0 ? ' selected' : ''}>Inactive (hidden from billing)</option></select></label>` : ''}
+<button class="btn p savebig full" id="ifsave">SAVE</button></form>`; dlg.hidden = false;
   $('#if').onsubmit = async e => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-    const rec = { name: f.n.trim(), cat: f.cat.trim(), unit: f.u.trim().toUpperCase() || 'PCS', hsn: f.hsn.trim(), gst: +f.g, sp: r2(+f.sp), inc: f.inc === '1', pp: r2(+f.pp), mrp: r2(+f.mrp), stock: r2(+f.st), active: f.on === '1', updated_at: new Date().toISOString() };
-    const { data, error } = id ? await sb.from('items').update(rec).eq('id', id).select().single() : await sb.from('items').insert(rec).select().single();
-    if (error) return toast('Not saved: ' + errMsg(error)); const it = mItem(data); S.items[it.id] = it; toast('Item saved'); closeDlg()
-  }
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const sv = $('#ifsave'); sv.disabled = true; sv.textContent = 'Saving…';
+    const rec = { name: f.n.trim(), cat: (f.cat || '').trim(), unit: (f.u || 'PCS').trim().toUpperCase(), hsn: (f.hsn || '').trim(), gst: +f.g, sp: r2(+f.sp), inc: f.inc === '1', pp: r2(+f.pp), mrp: r2(+f.mrp), stock: r2(+f.st), active: f.on == null ? true : f.on === '1', updated_at: new Date().toISOString() };
+    if (S._imgDel) rec.image_url = null;
+    try {
+      let { data, error } = id ? await sb.from('items').update(rec).eq('id', id).select().single() : await sb.from('items').insert(rec).select().single();
+      if (error) throw error;
+      if (S._img) { const url = await uploadItemImage(S._img, data.id); const r2_ = await sb.from('items').update({ image_url: url }).eq('id', data.id).select().single(); if (r2_.error) throw r2_.error; data = r2_.data }
+      const it = mItem(data); S.items[it.id] = it; saveCache(); toast('Item saved'); closeDlg();
+    } catch (x) { sv.disabled = false; sv.textContent = 'SAVE'; toast('Not saved: ' + errMsg(x)) }
+  };
+}
+async function shrinkImage(file, max = 720) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('Could not read that photo')); im.src = url });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+  } finally { URL.revokeObjectURL(url) }
+}
+async function uploadItemImage(file, itemId) {
+  if (!navigator.onLine) throw new Error('No internet connection — photos need internet');
+  const blob = await shrinkImage(file); const path = `${itemId}/${Date.now()}.jpg`;
+  const { error } = await sb.storage.from('item-images').upload(path, blob, { contentType: 'image/jpeg', upsert: true }); if (error) throw error;
+  return sb.storage.from('item-images').getPublicUrl(path).data.publicUrl;
 }
 
 /* ---------- payments ---------- */
@@ -678,6 +740,7 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
+const TITLES = { bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', company: 'Business details', staff: 'Staff logins' };
 const VIEWS = { home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
@@ -691,6 +754,10 @@ document.addEventListener('click', async e => {
     case 'syncnow': if (!navigator.onLine) return toast('No internet connection — entries will sync when you are back online'); await syncNow(); if (!getOutbox().length) toast('Everything is synced'); return;
     case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
     case 'additem': return addItem(ds.id);
+    case 'back': return back();
+    case 'pfilt': S.pf = ds.k; render(); return;
+    case 'icat': S.icat = ds.k; render(); return;
+    case 'imgdel': S._imgDel = true; S._img = null; e.target.closest('.ithumb')?.remove(); return;
     case 'bcat': S.bcat = ds.k; lsSet('bcat', ds.k); render(); return;
     case 'bstep': { const l = curDraft().lines.find(x => x.iid === ds.id); return setQty(ds.id, (l ? +l.q || 0 : 0) + +ds.d) }
     case 'arrange': return arrangeDlg();
@@ -749,12 +816,14 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'dayp' && t.value) { S.day = t.value; S.dayInv = null; render(); refresh(['day']) }
-  else if (t.id === 'proute') { S.route = t.value; render() } else if (t.id === 'psort') { S.sort = t.value; render() }
+  else if (t.id === 'psort') { S.sort = t.value; render() }
   else if (t.id === 'icat') { S.cat = t.value; render() } else if (t.id === 'ioff') { S.showOff = t.checked; render() }
   else if (t.id === 'paym' && t.value) { S.payM = t.value; S.pays = null; render(); refresh(['pay']) } else if (t.id === 'purm' && t.value) { S.purM = t.value; S.purs = null; render(); refresh(['pur']) }
   else if (t.id === 'rfrom') S.rep.from = t.value; else if (t.id === 'rto') S.rep.to = t.value;
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
+  else if (t.id === 'hroute' || t.id === 'proute') { S.route = t.value; lsSet('route', t.value); render() }
+  else if (t.id === 'imgf' && t.files[0]) { S._img = t.files[0]; S._imgDel = true; const box = $('#imgs'); box.querySelector('.ithumb')?.remove(); const d = document.createElement('div'); d.className = 'ithumb'; d.innerHTML = '<img alt="New photo"><button type="button" class="idel" data-act="imgdel" aria-label="Remove photo">×</button>'; d.querySelector('img').src = URL.createObjectURL(t.files[0]); box.prepend(d) }
 });
 document.addEventListener('submit', async e => {
   const f = e.target; const fd = Object.fromEntries(new FormData(f));
