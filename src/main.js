@@ -27,7 +27,12 @@ const dmy = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) 
 const emailOf = m => `m${String(m).replace(/\D/g, '').slice(-10)}@adarsh-billing.app`;
 const lsGet = k => { try { return JSON.parse(localStorage.getItem('ab_' + k) || 'null') } catch (e) { return null } };
 const lsSet = (k, v) => { try { localStorage.setItem('ab_' + k, JSON.stringify(v)) } catch (e) { } };
-const errMsg = e => (e && (e.message || e.error_description || e.error)) || String(e);
+const rawMsg = e => (e && (e.message || e.error_description || e.error)) || String(e);
+const isNetErr = e => !navigator.onLine || /failed to fetch|fetch failed|networkerror|network request failed|load failed|timed? ?out|err_internet|err_network|aborted/i.test(rawMsg(e));
+const isRetryable = e => isNetErr(e) || /jwt|token|not authenticated|401/i.test(rawMsg(e));
+const errMsg = e => isNetErr(e) ? 'No internet connection' : rawMsg(e);
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16) }));
+const DEV = lsGet('device') || (() => { const d = uuid(); lsSet('device', d); return d })();
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2800) }
 
 /* ---------- state ---------- */
@@ -35,7 +40,7 @@ const S = {
   session: null, me: null, co: null, staff: {}, items: {}, cust: {}, sup: {}, loaded: false, view: 'home', authView: 'login',
   day: today(), dayInv: null, todayInv: [], payM: today().slice(0, 7), pays: null, purM: today().slice(0, 7), purs: null,
   q: {}, ptab: 'cust', route: '', sort: 'name', cat: '', showOff: false, draft: lsGet('draft'), pdraft: lsGet('pdraft'),
-  rep: { t: 'sales', from: today().slice(0, 8) + '01', to: today() }, repOut: '', lastMaster: 0
+  rep: { t: 'sales', from: today().slice(0, 8) + '01', to: today() }, repOut: '', lastMaster: 0, offline: !navigator.onLine, syncing: false, loggedOut: false
 };
 let busy = false, curInv = null;
 const isOwner = () => S.me?.role === 'owner';
@@ -54,6 +59,9 @@ async function fetchAll(table, cols = '*', build = q => q) {
 }
 async function loadMaster(force) {
   if (!force && Date.now() - S.lastMaster < 20000) return;
+  try { await loadMasterNet() } catch (e) { if (isRetryable(e) && useCache()) { S.offline = true; return } throw e }
+}
+async function loadMasterNet() {
   const [co, st, it, cu, su] = await Promise.all([
     sb.from('company').select('*').eq('id', 1).single(),
     sb.from('staff').select('*'),
@@ -63,7 +71,8 @@ async function loadMaster(force) {
   S.items = Object.fromEntries(it.map(r => [String(r.id), mItem(r)]));
   S.cust = Object.fromEntries(cu.map(r => [String(r.id), mParty(r)]));
   S.sup = Object.fromEntries(su.map(r => [String(r.id), mParty(r)]));
-  S.lastMaster = Date.now();
+  S.lastMaster = Date.now(); S.offline = false;
+  saveCache(); applyPending();
 }
 async function loadInv(day) { const { data, error } = await sb.from('invoices').select('*').eq('date', day).order('seq', { ascending: false }); if (error) throw error; return data.map(mInv) }
 async function loadDay() { S.dayInv = await loadInv(S.day); if (S.day === today()) S.todayInv = S.dayInv }
@@ -79,9 +88,70 @@ async function refresh(what = []) {
     if (what.includes('pay') || S.view === 'payments' || S.view === 'home') jobs.push(loadPays());
     if (what.includes('pur') || S.view === 'purchases') jobs.push(loadPurs());
     await Promise.all(jobs);
-  } catch (e) { toast('Could not load: ' + errMsg(e)) }
-  rerender();
+  } catch (e) { if (isRetryable(e)) S.offline = true; else toast('Could not load: ' + errMsg(e)) }
+  rerender(); drawNav();
 }
+
+/* ---------- offline: cache, waiting list, sync ---------- */
+const uid = () => S.me?.id || S.session?.user?.id || 'x';
+const getOutbox = () => lsGet('outbox_' + uid()) || [];
+const setOutbox = a => lsSet('outbox_' + uid(), a);
+const getPool = () => lsGet('pool_' + uid()) || [];
+const setPool = a => lsSet('pool_' + uid(), a);
+function saveCache() { lsSet('cache_' + uid(), { co: S.co, staff: S.staff, items: S.items, cust: S.cust, sup: S.sup, at: Date.now() }) }
+function useCache() {
+  const c = lsGet('cache_' + uid()); if (!c || !c.co) return false;
+  S.co = c.co; S.staff = c.staff || {}; S.items = c.items || {}; S.cust = c.cust || {}; S.sup = c.sup || {}; S.cacheAt = c.at;
+  applyPending(); return true;
+}
+function applyPending() {
+  for (const o of getOutbox()) {
+    if (o.type === 'bill') { for (const l of o.inv.lines) { const it = S.items[l.iid]; if (it) it.st = r2(it.st - l.q) } const c = S.cust[o.inv.cid]; if (c) c.bal = r2(c.bal + o.inv.total - (o.inv.rcv || 0)) }
+    else if (o.type === 'pay') { const c = (o.p.kind === 'in' ? S.cust : S.sup)[String(o.p.party_id)]; if (c) c.bal = r2(c.bal - o.p.amount) }
+  }
+}
+const pendingBills = day => getOutbox().filter(o => o.type === 'bill' && (!day || o.inv.d === day)).map(o => ({ ...o.inv, err: o.err })).reverse();
+const pendingPays = () => getOutbox().filter(o => o.type === 'pay').map(o => ({ ...o.pay, err: o.err }));
+async function topUpPool() {
+  if (!navigator.onLine || !S.me) return;
+  const { data, error } = await sb.rpc('reserve_numbers', { p_device: DEV, p_target: 15 }); if (error || !data) return;
+  const used = new Set(getOutbox().filter(o => o.type === 'bill' && o.p.seq).map(o => o.p.seq));
+  setPool(data.filter(n => !used.has(n.seq)));
+}
+async function syncNow() {
+  if (S.syncing || !S.me || !navigator.onLine) return;
+  S.syncing = true; drawNav(); let done = 0; const renum = [];
+  try {
+    await sb.auth.getSession();
+    for (const o of getOutbox()) {
+      const { data, error } = await sb.rpc(o.type === 'bill' ? 'create_invoice' : 'record_payment', { p: o.p });
+      if (error) {
+        if (isRetryable(error)) { S.offline = true; break }
+        setOutbox(getOutbox().map(x => x.ref === o.ref ? { ...x, err: rawMsg(error) } : x)); continue;
+      }
+      setOutbox(getOutbox().filter(x => x.ref !== o.ref)); done++;
+      if (o.type === 'bill' && data && data.no !== o.inv.no) renum.push(`${o.inv.no} → ${data.no}`);
+    }
+    if (done) { S.offline = false; S.lastMaster = 0; await loadMaster(true); await Promise.all([loadToday(), loadDay(), loadPays()]).catch(() => { }) }
+    await topUpPool();
+  } catch (e) { if (isRetryable(e)) S.offline = true }
+  S.syncing = false; drawNav(); rerender();
+  if (done) toast(`${done} offline ${done === 1 ? 'entry' : 'entries'} synced` + (renum.length ? ` · bill no. changed: ${renum.join(', ')}` : ''));
+}
+function discardPending(ref) {
+  const o = getOutbox().find(x => x.ref === ref); if (!o) return;
+  setOutbox(getOutbox().filter(x => x.ref !== ref));
+  if (o.type === 'bill' && o.p.seq) setPool([{ seq: o.p.seq, no: o.inv.no }, ...getPool()].sort((a, b) => a.seq - b.seq));
+  useCache();
+}
+function netPill() {
+  const ob = getOutbox(), n = ob.length, bad = ob.filter(o => o.err).length;
+  const [cls, txt] = S.syncing ? ['sync', 'Syncing…'] : (S.offline || !navigator.onLine) ? ['off', 'Offline' + (n ? ` · ${n} waiting` : '')] : n ? ['wait', `${n} waiting to sync`] : ['on', 'Online'];
+  return `<button class="netpill ${cls}" data-act="syncnow" title="Tap to sync now">${txt}${bad ? ` · ${bad} problem${bad === 1 ? '' : 's'}` : ''}</button>`;
+}
+addEventListener('online', () => { S.offline = false; drawNav(); syncNow(); refresh() });
+addEventListener('offline', () => { S.offline = true; drawNav() });
+setInterval(() => { if (S.me && navigator.onLine && (getOutbox().length || S.offline)) { syncNow(); if (S.offline) refresh(['master']) } }, 45000);
 
 /* ---------- navigation ---------- */
 const ICON = { home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
@@ -89,7 +159,7 @@ const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parti
 const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
-  n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
+  n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
 }
 function go(v) { S.view = v; if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); render(); window.scrollTo(0, 0); refresh() }
 addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v && v !== S.view && VIEWS[v]) { S.view = v; render(); refresh() } });
@@ -115,10 +185,12 @@ function vAuth() {
 <form id="loginf" class="sheet" style="display:grid;gap:12px"><label class="f">Mobile number<input name="mobile" inputmode="numeric" required autocomplete="username"></label><label class="f">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn p" id="loginb">Log in</button><p class="err" id="aerr"></p><button type="button" class="linkbtn" data-act="authv" data-k="setup">First time? Set up the owner account</button></form></div>`;
 }
 async function afterLogin() {
-  const { data: me, error } = await sb.from('staff').select('*').eq('id', S.session.user.id).maybeSingle();
+  let { data: me, error } = await sb.from('staff').select('*').eq('id', S.session.user.id).maybeSingle();
+  if (error && isRetryable(error)) { const last = lsGet('lastme'); if (last && last.id === S.session.user.id) { me = last; error = null; S.offline = true } }
+  if (!error && me) lsSet('lastme', me);
   if (error || !me || !me.active) { S.me = null; await sb.auth.signOut(); S.session = null; render(); const e = $('#aerr'); if (e) e.textContent = 'This account is switched off or not set up. Ask the owner.'; return }
   S.me = me; render();
-  try { await loadMaster(true); S.loaded = true; const h = location.hash.slice(1); if (VIEWS[h]) S.view = h; render(); refresh(['today', 'pay']) } catch (e) { main.innerHTML = `<p class="sub">Could not open your books: ${esc(errMsg(e))}</p>` }
+  try { await loadMaster(true); S.loaded = true; const h = location.hash.slice(1); if (VIEWS[h]) S.view = h; render(); refresh(['today', 'pay']); syncNow() } catch (e) { main.innerHTML = `<p class="sub">Could not open your books: ${esc(errMsg(e))}</p>` }
 }
 
 /* ---------- import ---------- */
@@ -157,17 +229,19 @@ function words(n) {
 
 /* ---------- home ---------- */
 function vHome() {
-  const inv = (S.todayInv || []).filter(i => !i.x), sales = inv.reduce((s, i) => s + i.total, 0);
-  const col = (S.pays || []).filter(p => p.date === today() && p.kind === 'in').reduce((s, p) => s + +p.amount, 0);
+  const inv = [...pendingBills(today()), ...(S.todayInv || [])].filter(i => !i.x), sales = inv.reduce((s, i) => s + i.total, 0);
+  const col = [...pendingPays(), ...(S.pays || [])].filter(p => p.date === today() && p.kind === 'in').reduce((s, p) => s + +p.amount, 0);
+  const probs = getOutbox().filter(o => o.err).length;
   const out = Object.values(S.cust).reduce((s, c) => s + (c.bal > 0 ? c.bal : 0), 0);
   const low = Object.values(S.items).filter(i => i.on && i.st <= 0).length;
   return `<h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
+${probs ? `<div class="sheet" style="border-color:var(--red)"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the bill or payment marked "Problem" to see why, then fix or discard it.</p></div>` : ''}${S.offline && S.cacheAt ? `<p class="mut">Working offline · stock and balances as of ${new Date(S.cacheAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} plus your offline entries.</p>` : ''}
 <div class="row" style="margin-bottom:14px"><button class="btn p" data-go="bill">+ New bill</button><button class="btn" data-act="newpay" data-k="in">Receive payment</button><button class="btn" data-go="purchase">+ Purchase entry</button></div>
 <div class="sheet"><h2>Today's bills</h2>${inv.length ? '<div class="list">' + inv.slice(0, 8).map(rowInv).join('') + '</div>' + (inv.length > 8 ? '<button class="btn sm" data-go="bills" style="margin-top:10px">See all ' + inv.length + '</button>' : '') : '<p class="empty">No bills yet today.</p>'}</div>`
 }
-const rowInv = i => `<button class="it" data-act="openinv" data-id="${i.id}"><span class="t"><b>${esc(i.cn)}${i.x ? '<span class="tag x">Cancelled</span>' : ''}</b><small>${esc(i.no)} · ${i.lines.length} item${i.lines.length === 1 ? '' : 's'}${i.rcv ? ' · paid ' + rup(i.rcv) : ''}${i.by ? ' · by ' + esc(staffName(i.by)) : ''}</small></span><span class="amt">${rup(i.total)}</span></button>`;
-const findInv = id => [...(S.dayInv || []), ...(S.todayInv || []), ...(S._led || []).map(r => r.inv).filter(Boolean)].find(i => i.id == id);
+const rowInv = i => `<button class="it" data-act="openinv" data-id="${esc(i.id)}"><span class="t"><b>${esc(i.cn)}${i.x ? '<span class="tag x">Cancelled</span>' : ''}${i.pending ? (i.err ? '<span class="tag x">Problem</span>' : '<span class="tag">Waiting to sync</span>') : ''}</b><small>${esc(i.no)} · ${i.lines.length} item${i.lines.length === 1 ? '' : 's'}${i.rcv ? ' · paid ' + rup(i.rcv) : ''}${i.by ? ' · by ' + esc(staffName(i.by)) : ''}</small></span><span class="amt">${rup(i.total)}</span></button>`;
+const findInv = id => [...pendingBills(), ...(S.dayInv || []), ...(S.todayInv || []), ...(S._led || []).map(r => r.inv).filter(Boolean)].find(i => i.id == id);
 
 /* ---------- bill & purchase forms ---------- */
 const blankBill = () => ({ d: today(), cid: '', veh: '', lines: [], rcv: '', mode: 'Cash', note: '' });
@@ -230,12 +304,26 @@ async function saveBill() {
   if (!c) return toast('Choose a customer first');
   const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('Add at least one item');
   busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Saving…';
+  const p = { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), received: +d.rcv || 0, mode: d.mode, note: d.note || '', client_ref: uuid(), device_id: DEV };
+  if (S.offline || !navigator.onLine) return saveBillOffline(p, d, c, lines);
   try {
-    const { data, error } = await sb.rpc('create_invoice', { p: { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), received: +d.rcv || 0, mode: d.mode, note: d.note || '' } });
-    if (error) throw error;
+    const { data, error } = await sb.rpc('create_invoice', { p });
+    if (error) { if (isRetryable(error)) return saveBillOffline(p, d, c, lines); throw error }
     const inv = mInv(data); S.draft = blankBill(); lsSet('draft', null); busy = false; toast('Bill ' + inv.no + ' saved');
     S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); openInvoice(inv); if (!NATIVE && lsGet('autoprint')) printThermal(inv);
   } catch (e) { busy = false; const bb = $('#sbb'); if (bb) { bb.disabled = false; bb.textContent = 'Save bill' } toast('Not saved: ' + errMsg(e)) }
+}
+async function saveBillOffline(p, d, c, lines) {
+  S.offline = true; const pool = getPool(); const n = pool.shift();
+  if (n) { p.seq = n.seq; p.offline = true; setPool(pool) }
+  const t = calc({ lines, pos: c.pos });
+  const inv = { id: 'p_' + p.client_ref, ref: p.client_ref, pending: true, no: n ? n.no : 'Pending no.', seq: n?.seq, d: d.d, cid: c.id, cn: c.n, cg: c.gst, ca: c.a, cm: c.m, pos: c.pos || S.co.state, veh: d.veh || '',
+    lines: t.lines.map(l => ({ iid: l.iid, n: l.n, hsn: S.items[l.iid]?.hsn || '', u: l.u, mrp: l.mrp || 0, g: l.g, inc: !!l.inc, q: l.q, r: l.r, dis: l.dis || 0, tv: l.tv, tx: l.tx, amt: l.amt })),
+    taxable: t.taxable, cgst: t.cgst, sgst: t.sgst, igst: t.igst, ro: t.ro, total: t.total, rcv: r2(+d.rcv || 0), mode: d.mode, note: d.note || '', by: S.me.id, ts: new Date().toISOString() };
+  setOutbox([...getOutbox(), { type: 'bill', ref: p.client_ref, p, inv, at: Date.now() }]); useCache();
+  S.draft = blankBill(); lsSet('draft', null); busy = false;
+  toast(n ? `Bill ${inv.no} saved on this phone — it will sync when online` : 'Saved on this phone. No offline bill numbers left — the number is given when it syncs');
+  S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); render(); openInvoice(inv); if (!NATIVE && lsGet('autoprint') && n) printThermal(inv);
 }
 async function savePur() {
   if (busy) return; const d = S.pdraft, s = S.sup[d.sid];
@@ -261,7 +349,7 @@ function invHTML(i) {
 function openInvoice(i) {
   curInv = i; const wa = String(i.cm || '').replace(/\D/g, '').slice(-10);
   dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Bill ${esc(i.no)}</h2><button class="btn sm" data-act="close">Close</button></div>${invHTML(i)}
-<div class="row" style="margin-top:14px">${NATIVE ? '' : '<button class="btn p" data-act="thermal">Print (thermal 80 mm)</button>'}<button class="btn ${NATIVE ? 'p' : ''}" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>`; dlg.hidden = false
+<div class="row" style="margin-top:14px">${NATIVE ? '' : '<button class="btn p" data-act="thermal">Print (thermal 80 mm)</button>'}<button class="btn ${NATIVE ? 'p' : ''}" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.pending ? `<button class="btn d" data-act="discard" data-ref="${esc(i.ref)}">Discard this bill</button>` : i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>${i.pending ? `<p class="${i.err ? 'due' : 'mut'}" style="margin:10px 0 0">${i.err ? 'Could not be saved: ' + esc(i.err) + '. Fix the item or customer, or discard this bill.' : 'Saved on this phone. It will be sent to the server automatically when you are online.'}</p>` : ''}`; dlg.hidden = false
 }
 function waText(i) { return `*${S.co.name}*\nBill ${i.no} · ${dmy(i.d)}\n${i.cn}\n\n` + i.lines.map(l => `${l.n}\n  ${num(l.q)} ${l.u} × ${num(l.r)} = ${num(l.amt)}`).join('\n') + `\n\n*Total: ₹${num(i.total)}*` + (i.rcv ? `\nReceived: ₹${num(i.rcv)}` : '') }
 function closeDlg() { closeDlgQuiet(); render() }
@@ -329,7 +417,7 @@ function ask(msg, yes) {
 
 /* ---------- bills list ---------- */
 function vBills() {
-  const inv = S.dayInv, live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0), q = (S.q.bills || '').toLowerCase();
+  const inv = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null, live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0), q = (S.q.bills || '').toLowerCase();
   return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'} · ${money(tot)}${rc ? ' · received at counter ' + money(rc) : ''}</p>
 <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no. or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
 <div class="sheet">${inv ? (inv.length ? '<div class="list">' + inv.filter(i => !q || (i.cn + ' ' + i.no + ' ' + staffName(i.by)).toLowerCase().includes(q)).map(rowInv).join('') + '</div>' : '<p class="empty">No bills on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}</div>`
@@ -420,10 +508,10 @@ function editItem(id) {
 
 /* ---------- payments ---------- */
 function vPayments() {
-  const ps = S.pays || []; const tin = ps.filter(p => p.kind === 'in').reduce((s, p) => s + +p.amount, 0), tout = ps.filter(p => p.kind === 'out').reduce((s, p) => s + +p.amount, 0);
+  const ps = [...pendingPays().filter(p => p.date.slice(0, 7) === S.payM), ...(S.pays || [])]; const tin = ps.filter(p => p.kind === 'in').reduce((s, p) => s + +p.amount, 0), tout = ps.filter(p => p.kind === 'out').reduce((s, p) => s + +p.amount, 0);
   return `<h1>Payments</h1><p class="sub">Received ${money(tin)} · paid out ${money(tout)} in this month</p>
 <div class="row" style="margin-bottom:12px"><input type="month" id="paym" value="${esc(S.payM)}" style="max-width:200px"><button class="btn p" data-act="newpay" data-k="in">Receive payment</button><button class="btn" data-act="newpay" data-k="out">Pay supplier</button></div>
-<div class="sheet">${S.pays ? (ps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Party</th><th>Mode</th><th class="n">In</th><th class="n">Out</th></tr></thead><tbody>${ps.map(p => `<tr><td>${dmy(p.date)}</td><td>${esc(p.party_name)}<br><small class="mut">${esc(p.ref || '')}${p.created_by ? ' · by ' + esc(staffName(p.created_by)) : ''}</small></td><td>${esc(p.mode)}</td><td class="n neg">${p.kind === 'in' ? money(p.amount) : ''}</td><td class="n">${p.kind === 'out' ? money(p.amount) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No payments this month.</p>') : '<p class="empty">Loading…</p>'}</div>`
+<div class="sheet">${S.pays || ps.length || S.offline ? (ps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Party</th><th>Mode</th><th class="n">In</th><th class="n">Out</th></tr></thead><tbody>${ps.map(p => `<tr><td>${dmy(p.date)}</td><td>${esc(p.party_name)}${p.pending ? (p.err ? '<span class="tag x">Problem</span>' : '<span class="tag">Waiting to sync</span>') : ''}<br><small class="mut">${p.err ? '<span class="due">' + esc(p.err) + '</span> · <a href="#" data-act="discard" data-ref="' + esc(String(p.id).slice(2)) + '">Discard</a> · ' : ''}${esc(p.ref || '')}${p.created_by ? ' · by ' + esc(staffName(p.created_by)) : ''}</small></td><td>${esc(p.mode)}</td><td class="n neg">${p.kind === 'in' ? money(p.amount) : ''}</td><td class="n">${p.kind === 'out' ? money(p.amount) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No payments this month.</p>') : '<p class="empty">Loading…</p>'}</div>`
 }
 function newPay(k, pid) {
   const kind = k === 'out' ? 'sup' : 'cust'; const p = pid ? partyOf(kind, pid) : null; S._payP = p ? p.id : ''; S._payK = k;
@@ -436,8 +524,11 @@ function newPay(k, pid) {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const c = partyOf(kind, S._payP);
     if (!c) return toast('Choose a party'); const amt = r2(+f.amt); if (!(amt > 0)) return toast('Enter an amount');
     $('#paysb').disabled = true;
-    const { error } = await sb.rpc('record_payment', { p: { kind: k, party_id: +c.id, amount: amt, mode: f.mode, ref: f.ref || '', date: f.d } });
-    if (error) { $('#paysb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
+    const p = { kind: k, party_id: +c.id, amount: amt, mode: f.mode, ref: f.ref || '', date: f.d, client_ref: uuid() };
+    const offline = () => { setOutbox([...getOutbox(), { type: 'pay', ref: p.client_ref, p, pay: { id: 'p_' + p.client_ref, pending: true, date: f.d, kind: k, party_name: c.n, amount: amt, mode: f.mode, ref: f.ref || '', created_by: S.me.id }, at: Date.now() }]); S.offline = true; useCache(); toast(`${money(amt)} saved on this phone — it will sync when online`); closeDlg() };
+    if (S.offline || !navigator.onLine) return offline();
+    const { error } = await sb.rpc('record_payment', { p });
+    if (error) { if (isRetryable(error)) return offline(); $('#paysb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
     toast(`${money(amt)} ${k === 'out' ? 'paid to' : 'received from'} ${c.n}`); closeDlgQuiet(); S.lastMaster = 0; await refresh(['master', 'pay']); render();
   }
 }
@@ -544,7 +635,9 @@ document.addEventListener('click', async e => {
   if (b.tagName === 'A') e.preventDefault();
   switch (a) {
     case 'authv': S.authView = ds.k; render(); return;
-    case 'logout': await sb.auth.signOut(); return;
+    case 'logout': { const n = getOutbox().length; if (n && !await ask(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not synced yet. They stay saved on this phone and will sync the next time you log in here. Log out anyway?`, 'Log out')) return; S.loggedOut = true; closeDlgQuiet(); await sb.auth.signOut(); S.session = null; S.me = null; S.loaded = false; render(); return }
+    case 'syncnow': if (!navigator.onLine) return toast('No internet connection — entries will sync when you are back online'); await syncNow(); if (!getOutbox().length) toast('Everything is synced'); return;
+    case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
     case 'additem': return addItem(ds.id);
     case 'pick': {
       if (!dlg.hidden && $('#payf')) { S._payP = ds.id; $('#paypick').innerHTML = payChip(ds.kind, partyOf(ds.kind, ds.id)); $('#pamt')?.focus(); return }
@@ -622,12 +715,20 @@ document.addEventListener('submit', async e => {
   }
 });
 document.addEventListener('focusout', e => { if (e.target.dataset?.search) setTimeout(() => { const b = document.getElementById(e.target.id + 'r'); if (b && !b.contains(document.activeElement)) b.innerHTML = '' }, 180) });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.loaded) refresh() });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.loaded) { refresh(); syncNow() } });
 
 /* ---------- boot ---------- */
 sb.auth.onAuthStateChange((ev, session) => {
-  const was = S.session?.user?.id; S.session = session;
+  const was = S.session?.user?.id;
+  if (!session && S.session?.offlineOnly && !S.loggedOut) return;
+  S.session = session;
   if (!session) { S.me = null; S.loaded = false; render(); return }
-  if (session.user.id !== was) setTimeout(afterLogin, 0);
+  if (session.user.id === was && S.loaded) { syncNow(); return }
+  S.loggedOut = false; setTimeout(afterLogin, 0);
 });
 render();
+// no network at start-up: open with the last signed-in person and the saved copy of the books
+setTimeout(() => {
+  const last = lsGet('lastme');
+  if (!S.session && !S.loggedOut && last && lsGet('cache_' + last.id)) { S.session = { user: { id: last.id }, offlineOnly: true }; S.offline = true; afterLogin() }
+}, 2500);
