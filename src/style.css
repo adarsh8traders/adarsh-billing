@@ -235,3 +235,10 @@ body{padding-top:env(safe-area-inset-top)}
 @media(min-width:900px){.phero{margin:0;border-radius:14px}.cartbar{margin:12px 0 0;border-radius:12px;border:1px solid var(--line)}}
 #dlg:has(.saved){place-items:center;padding:16px}
 #dlg .box:has(.saved){min-height:0;width:min(420px,100%);border-radius:16px;padding:18px}
+.usel{width:auto;min-height:34px;padding:2px 6px;font-size:14px;display:inline-block}
+.sq .usel{width:76px;margin-top:2px}
+.arow2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.arow2 select{width:96px}.arow2 input{width:80px}
+.sinfo small small,.sinfo span small+small{display:block;color:var(--mut)}
+.plt .tot>div{padding:4px 0;border-bottom:1px dashed var(--line)}
+.cchips.reps{margin-bottom:12px}

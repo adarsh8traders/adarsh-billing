@@ -38,16 +38,16 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('o
 /* ---------- state ---------- */
 const S = {
   session: null, me: null, co: null, staff: {}, items: {}, cust: {}, sup: {}, loaded: false, view: 'home', authView: 'login',
-  day: today(), dayInv: null, todayInv: [], payM: today().slice(0, 7), pays: null, purM: today().slice(0, 7), purs: null,
+  day: today(), dayInv: null, todayInv: [], payM: today().slice(0, 7), pays: null, expM: today().slice(0, 7), exps: null, cnt: lsGet('cnt') || { kind: 'count', vals: {}, note: '' }, mg: { kind: 'items', keep: '', rem: {}, q: '' }, purM: today().slice(0, 7), purs: null,
   q: {}, ptab: 'cust', route: lsGet('route') || '', pf: 'all', icat: '', sort: 'name', cat: '', showOff: false, draft: lsGet('draft'), pdraft: lsGet('pdraft'),
-  rep: { t: 'sales', from: today().slice(0, 8) + '01', to: today() }, repOut: '', lastMaster: 0, offline: !navigator.onLine, syncing: false, loggedOut: false
+  rep: { t: 'pl', from: today().slice(0, 8) + '01', to: today() }, repOut: '', lastMaster: 0, offline: !navigator.onLine, syncing: false, loggedOut: false
 };
 let busy = false, curInv = null;
 const isOwner = () => S.me?.role === 'owner';
 const staffName = id => (id && S.staff[id]?.name) || '';
 
 /* ---------- data mapping ---------- */
-const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '' });
+const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '', units: Array.isArray(r.units) ? r.units : [], ac: +r.avg_cost || 0, mi: r.merged_into || null });
 const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, sbal: r.saleson_balance, on: r.active ? 1 : 0 });
 const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, mode: r.mode, note: r.note, x: r.cancelled, by: r.created_by, ts: r.created_at });
 
@@ -88,6 +88,8 @@ async function refresh(what = []) {
     if (what.includes('day') || S.view === 'bills') jobs.push(loadDay());
     if (what.includes('pay') || S.view === 'payments' || S.view === 'home' || S.view === 'parties') jobs.push(loadPays());
     if (what.includes('pur') || S.view === 'purchases') jobs.push(loadPurs());
+    if (what.includes('exp') || S.view === 'expenses') jobs.push(loadExp());
+    if (S.view === 'stockcount') jobs.push(loadCounts());
     await Promise.all(jobs);
   } catch (e) { if (isRetryable(e)) S.offline = true; else toast('Could not load: ' + errMsg(e)) }
   rerender(); drawNav();
@@ -107,7 +109,7 @@ function useCache() {
 }
 function applyPending() {
   for (const o of getOutbox()) {
-    if (o.type === 'bill') { for (const l of o.inv.lines) { const it = S.items[l.iid]; if (it) it.st = r2(it.st - l.q) } const c = S.cust[o.inv.cid]; if (c) c.bal = r2(c.bal + o.inv.total - (o.inv.rcv || 0)) }
+    if (o.type === 'bill') { for (const l of o.inv.lines) { const it = S.items[l.iid]; if (it) it.st = r2(it.st - l.q * (+l.f || 1)) } const c = S.cust[o.inv.cid]; if (c) c.bal = r2(c.bal + o.inv.total - (o.inv.rcv || 0)) }
     else if (o.type === 'pay') { const c = (o.p.kind === 'in' ? S.cust : S.sup)[String(o.p.party_id)]; if (c) c.bal = r2(c.bal - o.p.amount) }
   }
 }
@@ -157,7 +159,7 @@ setInterval(() => { if (S.me && navigator.onLine && (getOutbox().length || S.off
 /* ---------- navigation ---------- */
 const ICON = { home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
 const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parties', 'Parties'], ['items', 'Items'], ['more', 'More']];
-const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff'];
+const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -178,7 +180,7 @@ function render() {
   if (S.view === 'bill' || S.view === 'purchase') updTotals();
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -239,6 +241,7 @@ const TICON = {
   payments: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16" cy="14.5" r="1.6"/>',
   purchases: '<path d="M3 7h12v10H3zM15 10h4l2 3v4h-6"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
   reports: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-11"/>',
+  expenses: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 11h6M12 11c2 0 2 4 0 4h-2l3 3"/>',
   more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
 };
 const tile = (v, l) => `<button class="tile" data-go="${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON[v]}</svg><span>${l}</span></button>`;
@@ -252,7 +255,7 @@ function vHome() {
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)}</span></div>
 <div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
-<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
 ${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
   return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
@@ -294,7 +297,7 @@ function counterChips() { return Object.values(S.cust).filter(c => /counter|cash
 function pickedChip(kind, c) { return `<div class="chip" id="chip"><div><b>${esc(c.n)}</b><div class="mut">${esc([c.r, c.m, c.gst && ('GSTIN ' + c.gst)].filter(Boolean).join(' · '))}</div><div class="mut">${kind === 'sup' ? 'You owe' : 'Balance due'}: <b class="${c.bal > 0 ? 'due' : ''}">${money(c.bal || 0)}</b></div></div><button class="btn sm" data-act="unpick" data-kind="${kind}">Change</button></div>` }
 function linesTable(d, mode) {
   if (!d.lines.length) return '<p class="empty">No items yet — search below to add.</p>';
-  return `<div class="scroll"><table class="lines stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">${mode === 'pur' ? 'Rate (excl. GST)' : 'Rate'}</th>${mode === 'pur' ? '' : '<th class="n">Disc/unit</th>'}<th class="n">GST</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.lines.map((l, i) => { const it = S.items[l.iid]; const warn = mode === 'bill' && it && (+l.q || 0) > it.st ? `<small class="due"> · stock ${num(it.st)}</small>` : ''; return `<tr><td class="nm"><b style="font-weight:500">${esc(l.n)}</b><br><small class="mut">${esc(l.u)}${l.mrp ? ' · MRP ' + num(l.mrp) : ''}${mode === 'bill' && l.inc ? ' · rate incl. GST' : ''}</small>${warn}</td><td class="n"><input inputmode="decimal" id="lq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" style="max-width:80px"></td><td class="n"><input inputmode="decimal" id="lr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" style="max-width:100px"></td>${mode === 'pur' ? '' : `<td class="n"><input inputmode="decimal" id="ld${i}" data-li="${i}" data-lf="dis" value="${esc(l.dis || '')}" placeholder="0" style="max-width:80px"></td>`}<td class="n">${num(l.g)}%</td><td class="n" id="la${i}"></td><td><button class="x" data-act="rmline" data-i="${i}" aria-label="Remove">×</button></td></tr>` }).join('')}</tbody></table></div>`
+  return `<div class="scroll"><table class="lines stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">${mode === 'pur' ? 'Rate (excl. GST)' : 'Rate'}</th>${mode === 'pur' ? '' : '<th class="n">Disc/unit</th>'}<th class="n">GST</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.lines.map((l, i) => { const it = S.items[l.iid]; const bc = mode === 'bill' ? belowCost(l) : 0; const warn = (mode === 'bill' && it && (+l.q || 0) * (+l.f || 1) > it.st ? `<small class="due"> · stock ${num(it.st)} ${esc(it.u)}</small>` : '') + (bc ? `<br><small class="due">Below cost (₹${num(bc)}/${esc(l.u)})</small>` : ''); return `<tr><td class="nm"><b style="font-weight:500">${esc(l.n)}</b><br><small class="mut">${unitSel(l, i)}${l.mrp ? ' · MRP ' + num(l.mrp) : ''}${mode === 'bill' && l.inc ? ' · rate incl. GST' : ''}</small>${warn}</td><td class="n"><input inputmode="decimal" id="lq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" style="max-width:80px"></td><td class="n"><input inputmode="decimal" id="lr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" style="max-width:100px"></td>${mode === 'pur' ? '' : `<td class="n"><input inputmode="decimal" id="ld${i}" data-li="${i}" data-lf="dis" value="${esc(l.dis || '')}" placeholder="0" style="max-width:80px"></td>`}<td class="n">${num(l.g)}%</td><td class="n" id="la${i}"></td><td><button class="x" data-act="rmline" data-i="${i}" aria-label="Remove">×</button></td></tr>` }).join('')}</tbody></table></div>`
 }
 const curDraft = () => S.view === 'purchase' ? S.pdraft : (S.view === 'sale' || S.view === 'cart') && S.editInv ? S.edraft : S.draft;
 function draftPos() { const d = curDraft(); const p = S.view === 'purchase' ? S.sup[d.sid] : S.cust[d.cid]; return p?.pos }
@@ -327,12 +330,35 @@ function browser() {
 <div class="cchips">${cats.map(c => { const n = inBill(c); return `<button class="cchip ${c === sel ? 'on' : ''}" data-act="bcat" data-k="${esc(c)}">${esc(catLabel(c))}${n ? `<span class="cnt">${n}</span>` : ''}</button>` }).join('')}</div>
 <div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${num(i.st)} ${esc(i.u)} · ${money(pur ? i.pp : i.sp)}</small></div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
 }
+/* ---------- units and cost ---------- */
+const costOf = it => (it && (it.ac || it.pp)) || 0;                 // cost per base unit, excl. GST
+function unitsOf(it) { return [{ u: it.u, f: 1, sp: it.sp }, ...(it.units || []).filter(x => x && x.u && +x.f > 0).map(x => ({ u: String(x.u).toUpperCase(), f: +x.f, sp: +x.sp || r2(it.sp * x.f) }))] }
+const unitDef = (it, u) => unitsOf(it).find(x => x.u === String(u || it.u).toUpperCase()) || unitsOf(it)[0];
+function newLine(it, q, pur, u) {
+  const d = unitDef(it, u);
+  return pur ? { iid: it.id, n: it.n, u: d.u, f: d.f, bu: it.u, g: it.g, inc: 0, q, r: r2(it.pp * d.f) } : { iid: it.id, n: it.n, u: d.u, f: d.f, bu: it.u, mrp: it.mrp, g: it.g, inc: it.inc, q, r: d.sp, dis: '' };
+}
+function setUnit(l, u, pur) { const it = S.items[l.iid]; if (!it) return; const d = unitDef(it, u); l.u = d.u; l.f = d.f; l.bu = it.u; l.r = pur ? r2(it.pp * d.f) : d.sp }
+function unitSel(l, i, extra = '') {
+  const it = S.items[l.iid]; const us = it ? unitsOf(it) : []; if (us.length < 2) return esc(l.u);
+  return `<select class="usel" id="lu${i}" data-li="${i}" data-lf="u" aria-label="Unit"${extra}>${us.map(x => `<option value="${esc(x.u)}"${x.u === l.u ? ' selected' : ''}>${esc(x.u)}${x.f !== 1 ? ' (' + num(x.f) + ' ' + esc(it.u) + ')' : ''}</option>`).join('')}</select>`;
+}
+function belowCost(l) {                                               // selling rate under cost? returns cost per chosen unit or 0
+  const it = S.items[l.iid]; if (!it || !costOf(it)) return 0;
+  const f = +l.f || 1, net = (+l.r || 0) - (+l.dis || 0), ex = l.inc ? net / (1 + (+l.g || 0) / 100) : net, cu = costOf(it) * f;
+  return ex + 0.005 < cu ? r2(cu) : 0;
+}
+function canSell(it) {
+  if (S.co?.require_cost !== false && !costOf(it)) { toast(`${it.n}: no purchase rate yet — add it in Items before billing`); return false }
+  return true;
+}
 function setQty(id, q) {
   const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft(); q = Math.max(0, r2(+q || 0));
   const k = d.lines.findIndex(l => l.iid === id);
   if (!q) { if (k >= 0) d.lines.splice(k, 1) }
   else if (k >= 0) d.lines[k].q = q;
-  else d.lines.push(pur ? { iid: id, n: it.n, u: it.u, g: it.g, inc: 0, q, r: it.pp } : { iid: id, n: it.n, u: it.u, mrp: it.mrp, g: it.g, inc: it.inc, q, r: it.sp, dis: '' });
+  else { if (!pur && !canSell(it)) return render(); d.lines.push(newLine(it, q, pur, (S.su || {})[id])) }
+  if (!S.editInv && S.view !== 'purchase') lsSet('draft', S.draft);
   render();
 }
 function arrangeDlg() {
@@ -367,15 +393,16 @@ function addItem(id) {
   const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft();
   const ex = d.lines.findIndex(l => l.iid === id);
   if (ex >= 0) d.lines[ex].q = (+d.lines[ex].q || 0) + 1;
-  else d.lines.push(pur ? { iid: id, n: it.n, u: it.u, g: it.g, inc: 0, q: 1, r: it.pp } : { iid: id, n: it.n, u: it.u, mrp: it.mrp, g: it.g, inc: it.inc, q: 1, r: it.sp, dis: '' });
+  else { if (!pur && !canSell(it)) return; d.lines.push(newLine(it, 1, pur)) }
   render(); const i = ex >= 0 ? ex : d.lines.length - 1; const q = document.getElementById('lq' + i); if (q) { q.focus(); q.select() }
 }
 async function saveBill() {
-  if (busy) return; const d = S.draft, c = S.cust[d.cid];
+  if (busy) return;
+  if (!await costOk(S.draft)) return; const d = S.draft, c = S.cust[d.cid];
   if (!c) return toast('Choose a customer first');
   const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('Add at least one item');
   busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Saving…';
-  const p = { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), received: +d.rcv || 0, mode: d.mode, note: d.note || '', client_ref: uuid(), device_id: DEV };
+  const p = { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0, u: l.u })), received: +d.rcv || 0, mode: d.mode, note: d.note || '', client_ref: uuid(), device_id: DEV };
   if (S.offline || !navigator.onLine) return saveBillOffline(p, d, c, lines);
   try {
     const { data, error } = await sb.rpc('create_invoice', { p });
@@ -384,12 +411,19 @@ async function saveBill() {
     S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); (S.flow === 'cart' ? showSaved(inv) : openInvoice(inv)); S.flow = ''; if (!NATIVE && lsGet('autoprint')) printThermal(inv);
   } catch (e) { busy = false; const bb = $('#sbb'); if (bb) { bb.disabled = false; bb.textContent = 'Save bill' } toast('Not saved: ' + errMsg(e)) }
 }
+async function costOk(d) {
+  const bad = (d?.lines || []).filter(l => +l.q > 0 && belowCost(l));
+  if (!bad.length) return true;
+  const wasHidden = dlg.hidden;
+  const ok = await ask(`${bad.length} item${bad.length === 1 ? ' is' : 's are'} priced below cost: ${bad.slice(0, 4).map(l => l.n).join(', ')}${bad.length > 4 ? '…' : ''}. Save anyway?`, 'Save anyway');
+  if (wasHidden) closeDlgQuiet(); return ok;
+}
 async function saveBillOffline(p, d, c, lines) {
   S.offline = true; const pool = getPool(); const n = pool.shift();
   if (n) { p.seq = n.seq; p.offline = true; setPool(pool) }
   const t = calc({ lines, pos: c.pos });
   const inv = { id: 'p_' + p.client_ref, ref: p.client_ref, pending: true, no: n ? n.no : 'Pending no.', seq: n?.seq, d: d.d, cid: c.id, cn: c.n, cg: c.gst, ca: c.a, cm: c.m, pos: c.pos || S.co.state, veh: d.veh || '',
-    lines: t.lines.map(l => ({ iid: l.iid, n: l.n, hsn: S.items[l.iid]?.hsn || '', u: l.u, mrp: l.mrp || 0, g: l.g, inc: !!l.inc, q: l.q, r: l.r, dis: l.dis || 0, tv: l.tv, tx: l.tx, amt: l.amt })),
+    lines: t.lines.map(l => ({ iid: l.iid, n: l.n, hsn: S.items[l.iid]?.hsn || '', u: l.u, f: +l.f || 1, bu: l.bu, mrp: l.mrp || 0, g: l.g, inc: !!l.inc, q: l.q, r: l.r, dis: l.dis || 0, tv: l.tv, tx: l.tx, amt: l.amt })),
     taxable: t.taxable, cgst: t.cgst, sgst: t.sgst, igst: t.igst, ro: t.ro, total: t.total, rcv: r2(+d.rcv || 0), mode: d.mode, note: d.note || '', by: S.me.id, ts: new Date().toISOString() };
   setOutbox([...getOutbox(), { type: 'bill', ref: p.client_ref, p, inv, at: Date.now() }]); useCache();
   S.draft = blankBill(); lsSet('draft', null); busy = false;
@@ -402,7 +436,7 @@ async function savePur() {
   const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('Add at least one item');
   busy = true; $('#spb').disabled = true;
   try {
-    const { error } = await sb.rpc('create_purchase', { p: { supplier_id: +s.id, date: d.d, bill_no: d.billno || '', note: d.note || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r })) } });
+    const { error } = await sb.rpc('create_purchase', { p: { supplier_id: +s.id, date: d.d, bill_no: d.billno || '', note: d.note || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, u: l.u })) } });
     if (error) throw error;
     S.pdraft = blankPur(); lsSet('pdraft', null); busy = false; toast('Purchase saved — stock updated'); S.purM = d.d.slice(0, 7); S.lastMaster = 0; go('purchases');
   } catch (e) { busy = false; const b = $('#spb'); if (b) b.disabled = false; toast('Not saved: ' + errMsg(e)) }
@@ -433,7 +467,7 @@ function vSale() {
   return `<p class="psub">${S.editInv ? 'Editing bill · ' : ''}${esc(c.n)}</p>
 <div class="tool"><input id="sq2" class="grow" placeholder="Search product" value="${esc(S.q.sale || '')}" data-q="sale"></div>
 <div class="cchips"><button class="cchip ${!sc ? 'on' : ''}" data-act="scat" data-k="">All</button>${cats.map(x => `<button class="cchip ${sc === (x || '__other') ? 'on' : ''}" data-act="scat" data-k="${esc(x || '__other')}">${esc(catLabel(x))}</button>`).join('')}</div>
-<div class="ilist sale">${rows.slice(0, 200).map(i => { const l = d.lines.find(x => x.iid === i.id); const qv = l ? l.q : ''; return `<div class="srow ${qv ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><div class="sinfo">${i.mrp ? `<span><small>MRP</small>${money(i.mrp)}</span>` : ''}<span><small>Rate</small>${money(i.sp)}</span><span><small>Stock</small>${i.st <= 0 ? '<span class="sout">Stock out</span>' : `${num(i.st)} ${esc(i.u)}`}</span></div></div><div class="sq"><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(qv)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><small>${esc(i.u)}</small></div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
+<div class="ilist sale">${rows.slice(0, 200).map(i => { const l = d.lines.find(x => x.iid === i.id); const qv = l ? l.q : ''; return `<div class="srow ${qv ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><div class="sinfo">${i.mrp ? `<span><small>MRP</small>${money(i.mrp)}</span>` : ''}<span><small>Rate</small>${money(i.sp)}${unitsOf(i).length > 1 ? `<small>${unitsOf(i).slice(1).map(x => esc(x.u) + ' ' + money(x.sp)).join(' · ')}</small>` : ''}</span><span><small>Stock</small>${i.st <= 0 ? '<span class="sout">Stock out</span>' : `${num(i.st)} ${esc(i.u)}`}</span></div></div><div class="sq"><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(qv)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}">${(() => { const us = unitsOf(i); const cu = l ? l.u : ((S.su || {})[i.id] || i.u); return us.length > 1 ? `<select class="usel" id="su_${esc(i.id)}" data-suid="${esc(i.id)}" aria-label="Unit">${us.map(x => `<option value="${esc(x.u)}"${x.u === cu ? ' selected' : ''}>${esc(x.u)}</option>`).join('')}</select>` : `<small>${esc(i.u)}</small>` })()}</div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
 ${rows.length > 200 ? '<p class="mut">Showing 200. Search or pick a category.</p>' : ''}
 <div class="cartbar"><button class="btn p wide" data-go="cart"><span>${k.n} Items | ${num(k.q)} Qty</span><span>View cart 🛒</span></button></div>`;
 }
@@ -443,7 +477,7 @@ function vCart() {
   return `<p class="psub">${S.editInv ? 'Editing bill ' + esc(S.editNo || '') + ' · ' : ''}${esc(c.n)}</p>
 <details class="gd"><summary>General details</summary><div class="grid2" style="padding:10px 0"><label class="f">Date<input type="date" id="cdate" value="${esc(d.d)}" data-cf="d" ${S.editInv ? 'disabled' : ''}></label><label class="f">Vehicle no.<input id="cveh" value="${esc(d.veh || '')}" data-cf="veh" placeholder="Optional"></label></div></details>
 <div class="ghead"><b>Items</b><button class="linkbtn" data-go="sale">+ Add item</button></div>
-<div class="clist">${d.lines.map((l, i) => { const tl = t.lines[i]; return `<div class="crow"><div class="t"><b>${esc(l.n)}</b><span class="mut">₹ <input class="rin" id="cr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" inputmode="decimal" aria-label="Rate"> / ${esc(l.u)}</span><button class="rm" data-act="rmline" data-i="${i}">🗑 REMOVE</button></div><div class="cq"><div class="step big"><button data-act="cstep" data-i="${i}" data-d="-1" aria-label="Less">−</button><input id="cq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" inputmode="decimal" aria-label="Quantity"><button data-act="cstep" data-i="${i}" data-d="1" aria-label="More">+</button></div><b class="ltot">${money(tl.amt)}</b></div></div>` }).join('') || '<p class="empty">Cart is empty. Tap + Add item.</p>'}</div>
+<div class="clist">${d.lines.map((l, i) => { const tl = t.lines[i]; return `<div class="crow"><div class="t"><b>${esc(l.n)}</b><span class="mut">₹ <input class="rin" id="cr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" inputmode="decimal" aria-label="Rate"> / ${unitSel(l, i)}</span>${belowCost(l) ? `<small class="due">Below cost — cost ₹${num(belowCost(l))} per ${esc(l.u)}</small>` : ''}<button class="rm" data-act="rmline" data-i="${i}">🗑 REMOVE</button></div><div class="cq"><div class="step big"><button data-act="cstep" data-i="${i}" data-d="-1" aria-label="Less">−</button><input id="cq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" inputmode="decimal" aria-label="Quantity"><button data-act="cstep" data-i="${i}" data-d="1" aria-label="More">+</button></div><b class="ltot">${money(tl.amt)}</b></div></div>` }).join('') || '<p class="empty">Cart is empty. Tap + Add item.</p>'}</div>
 <div class="pd"><h2>Payment details</h2><div class="tot" style="max-width:none"><div>Taxable amount</div><div>${money(t.taxable)}</div>${t.inter ? `<div>IGST</div><div>${money(t.igst)}</div>` : `<div>CGST</div><div>${money(t.cgst)}</div><div>SGST</div><div>${money(t.sgst)}</div>`}${t.ro ? `<div>Round off</div><div>${money(t.ro)}</div>` : ''}<div><b style="color:var(--ink)">Total amount</b></div><div><b>${money(t.total)}</b></div></div></div>
 <label class="f" style="margin:12px 0 90px">Any instructions?<textarea id="cnote" data-cf="note" placeholder="Note printed on the bill">${esc(d.note || '')}</textarea></label>
 <div class="cartbar"><div class="cbsum"><b>${k.n} Items</b><span>${money(t.total)}</span></div><button class="btn p" id="sbb" data-act="${S.editInv ? 'updbill' : 'cartsave'}">${S.editInv ? 'Update' : 'Save'}</button></div>`;
@@ -451,13 +485,14 @@ function vCart() {
 function startEdit(i) {
   if (S.offline || !navigator.onLine) return toast('Editing a bill needs internet');
   S.editInv = i.id; S.editNo = i.no; S.flow = 'cart';
-  S.edraft = { d: i.d, cid: i.cid, veh: i.veh || '', note: i.note || '', rcv: '', mode: 'Cash', lines: i.lines.map(l => ({ iid: String(l.iid || l.item_id), n: l.n, u: l.u, mrp: l.mrp, g: +l.g, inc: l.inc ? 1 : 0, q: +l.q, r: +l.r, dis: +l.dis || '' })) };
+  S.edraft = { d: i.d, cid: i.cid, veh: i.veh || '', note: i.note || '', rcv: '', mode: 'Cash', lines: i.lines.map(l => ({ iid: String(l.iid || l.item_id), n: l.n, u: l.u, f: +l.f || 1, bu: l.bu, mrp: l.mrp, g: +l.g, inc: l.inc ? 1 : 0, q: +l.q, r: +l.r, dis: +l.dis || '' })) };
   closeDlgQuiet(); go('cart');
 }
 async function updateBill() {
-  if (busy) return; const d = S.edraft; const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('A bill needs at least one item — cancel it instead');
+  if (busy) return;
+  if (!await costOk(S.edraft)) return; const d = S.edraft; const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('A bill needs at least one item — cancel it instead');
   busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Updating…';
-  const { data, error } = await sb.rpc('update_invoice', { p_id: S.editInv, p: { lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0 })), note: d.note || '', vehicle: d.veh || '' } });
+  const { data, error } = await sb.rpc('update_invoice', { p_id: S.editInv, p: { lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0, u: l.u })), note: d.note || '', vehicle: d.veh || '' } });
   busy = false; if (error) { b.disabled = false; b.textContent = 'Update'; return toast('Not updated: ' + errMsg(error)) }
   const inv = mInv(data); S.editInv = null; S.edraft = null; toast('Bill ' + inv.no + ' updated');
   S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today']); render(); showSaved(inv, 'updated');
@@ -643,6 +678,7 @@ function vItems() {
 <div class="filt"><span class="mut">${rows.length} items · stock value ${rup(val)}</span><span class="grow"></span><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
 <div class="ilist">${rows.slice(0, 250).map(i => `<button class="irow" data-act="edititem" data-id="${esc(i.id)}">${thumb(i)}<span class="t"><b>${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}${stockTag(i)}</span><span class="irate">${money(i.sp)}<small>${esc(i.u)}</small></span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 250 ? `<p class="mut">Showing 250 of ${rows.length}. Search or pick a category.</p>` : ''}`
 }
+const altRow = x => `<div class="arow2"><select data-au="u">${UNITS.map(u => `<option${String(x.u || '').toUpperCase() === u ? ' selected' : ''}>${u}</option>`).join('')}</select><span>=</span><input data-au="f" inputmode="decimal" placeholder="24" value="${esc(x.f || '')}" aria-label="How many base units"><span class="mut">base units, rate ₹</span><input data-au="sp" inputmode="decimal" placeholder="auto" value="${esc(x.sp || '')}" aria-label="Selling rate for this unit"><button type="button" class="x" data-act="ualtdel" aria-label="Remove unit">×</button></div>`;
 const UNITS = ['PCS', 'PKT', 'BOX', 'CASE', 'OUTER', 'JAR', 'BAG', 'SHEET', 'GATTU', 'KG', 'LTR', 'DOZ'];
 function editItem(id) {
   const i = id ? S.items[id] : { n: '', hsn: '', g: 5, u: 'PKT', mrp: 0, pp: 0, sp: 0, inc: 1, st: 0, cat: S.icat && S.icat !== '__other' ? S.icat : '', on: 1, img: '' };
@@ -660,6 +696,7 @@ function editItem(id) {
 <label class="f">Stock (${esc(i.u)})<input name="st" inputmode="decimal" value="${esc(i.st)}"></label>
 <label class="f">Category<input name="cat" list="cl" value="${esc(i.cat)}"><datalist id="cl">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
 <label class="f">Purchase price (excl. GST)<input name="pp" inputmode="decimal" value="${esc(i.pp)}"></label>
+<div class="full"><span class="flabel">Other units (sell or buy in packs)</span><div id="ualt">${(i.units || []).map(altRow).join('')}</div><button type="button" class="btn sm" data-act="ualtadd">+ Add a unit</button>${id && i.ac ? `<p class="mut" style="margin:6px 0 0">Average cost from purchases: ${money(i.ac)} per ${esc(i.u)}</p>` : ''}</div>
 <div class="full"><span class="flabel">Images</span><div class="imgs" id="imgs">${i.img ? `<div class="ithumb"><img src="${esc(i.img)}" alt="Item photo"><button type="button" class="idel" data-act="imgdel" aria-label="Remove photo">×</button></div>` : ''}<label class="iadd" aria-label="Add photo"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><input type="file" id="imgf" accept="image/*" hidden></label></div></div>
 ${id ? `<label class="f">Status<select name="on"><option value="1"${i.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${i.on === 0 ? ' selected' : ''}>Inactive (hidden from billing)</option></select></label>` : ''}
 <button class="btn p savebig full" id="ifsave">SAVE</button></form>`; dlg.hidden = false;
@@ -667,6 +704,7 @@ ${id ? `<label class="f">Status<select name="on"><option value="1"${i.on !== 0 ?
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const sv = $('#ifsave'); sv.disabled = true; sv.textContent = 'Saving…';
     const rec = { name: f.n.trim(), cat: (f.cat || '').trim(), unit: (f.u || 'PCS').trim().toUpperCase(), hsn: (f.hsn || '').trim(), gst: +f.g, sp: r2(+f.sp), inc: f.inc === '1', pp: r2(+f.pp), mrp: r2(+f.mrp), stock: r2(+f.st), active: f.on == null ? true : f.on === '1', updated_at: new Date().toISOString() };
     if (S._imgDel) rec.image_url = null;
+    rec.units = [...document.querySelectorAll('#ualt .arow2')].map(r => ({ u: r.querySelector('[data-au=u]').value.toUpperCase(), f: r2(+r.querySelector('[data-au=f]').value), sp: r2(+r.querySelector('[data-au=sp]').value) || null })).filter(x => x.u && x.f > 0 && x.u !== rec.unit);
     try {
       let { data, error } = id ? await sb.from('items').update(rec).eq('id', id).select().single() : await sb.from('items').insert(rec).select().single();
       if (error) throw error;
@@ -731,15 +769,19 @@ function vPurchases() {
 }
 
 /* ---------- reports ---------- */
-const REPS = [['sales', 'Sales'], ['items', 'Item-wise'], ['route', 'Route-wise'], ['out', 'Outstanding'], ['stock', 'Stock'], ['gst', 'GST summary'], ['coll', 'Collections']];
+const REPS = [['pl', 'Profit & loss'], ['profit', 'Item profit'], ['recon', 'Stock reconciliation'], ['sales', 'Sales'], ['items', 'Item-wise'], ['route', 'Route-wise'], ['out', 'Outstanding'], ['stock', 'Stock'], ['gst', 'GST summary'], ['coll', 'Collections']];
 function vReports() {
   const r = S.rep; const ranged = !['out', 'stock'].includes(r.t);
   return `<h1>Reports</h1><p class="sub">Pick a report and a date range.</p>
-<div class="row" style="margin-bottom:12px"><div class="seg scroll" style="max-width:100%">${REPS.map(([k, l]) => `<button class="${r.t === k ? 'on' : ''}" data-act="rept" data-k="${k}">${l}</button>`).join('')}</div></div>
+<div class="cchips reps">${REPS.map(([k, l]) => `<button class="cchip ${r.t === k ? 'on' : ''}" data-act="rept" data-k="${k}">${l}</button>`).join('')}</div>
 ${ranged ? `<div class="row" style="margin-bottom:12px"><label class="f">From<input type="date" id="rfrom" value="${esc(r.from)}"></label><label class="f">To<input type="date" id="rto" value="${esc(r.to)}"></label><button class="btn sm" data-act="rquick" data-k="today">Today</button><button class="btn sm" data-act="rquick" data-k="month">This month</button><button class="btn sm" data-act="rquick" data-k="last">Last month</button><button class="btn p" data-act="runrep" style="align-self:end">Show</button></div>` : ''}
 <div class="sheet" id="repout">${ranged ? (S.repOut || '<p class="empty">Choose dates and press Show.</p>') : repNow()}</div>`
 }
-function table(head, rows, nums) { return `<div class="scroll"><table class="stack"><thead><tr>${head.map((h, k) => `<th class="${nums.includes(k) ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, k) => `<td class="${nums.includes(k) ? 'n' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` }
+function lineCost(l) {                     // cost of a bill line: recorded at billing, else estimated from today's average cost
+  if (l.c != null && l.c !== '') return { c: +l.c, est: false };
+  return { c: (+l.q || 0) * (+l.f || 1) * costOf(S.items[l.iid] || S.items[String(l.item_id)]), est: true };
+}
+function table(head, rows, nums) { return `<div class="scroll"><table class="stack"><thead><tr>${head.map((h, k) => `<th class="${nums.includes(k) ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, k) => `<td class="${nums.includes(k) ? 'n' : ''}"${k ? ` data-l="${esc(head[k])}"` : ' style="padding-inline-start:0;font-weight:500"'}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` }
 function csvBtn(name, head, rows) { S._csv = { name, data: [head, ...rows].map(r => r.map(c => { const s = String(c ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }).join(',')).join('\n') }; return `<button class="btn sm" data-act="csv" style="margin-top:12px">${NATIVE ? 'Share CSV' : 'Download CSV'}</button>` }
 const bars = (rows, mx) => `<div style="display:grid;gap:6px;margin-bottom:16px">${rows.map(([l, v, sub]) => `<div style="display:grid;grid-template-columns:minmax(90px,200px) 1fr auto;gap:10px;align-items:center"><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}${sub ? ' <small>' + esc(sub) + '</small>' : ''}</span><div class="bar" style="width:${Math.max(0, v / mx * 100)}%"></div><b>${rup(v)}</b></div>`).join('')}</div>`;
 function repNow() {
@@ -754,6 +796,18 @@ function repNow() {
 async function runRep() {
   const r = S.rep, el = $('#repout'); if (r.from > r.to) return toast('From date is after To date'); el.innerHTML = '<p class="empty">Loading…</p>';
   try {
+    if (r.t === 'recon') {
+      const [{ data, error }, cq] = await Promise.all([sb.rpc('stock_recon', { p_from: r.from, p_to: r.to }), sb.from('stock_counts').select('date,kind,items,diff_value').order('id', { ascending: false }).limit(1)]);
+      if (error) throw error;
+      const rows = data.map(x => ({ ...x, it: S.items[String(x.item_id)] })).filter(x => x.it && (x.purchased || x.sold || x.adjusted || x.closing)).sort((a, b) => itemCmp(a.it, b.it));
+      const neg = rows.filter(x => x.now_stock < 0).length, adj = rows.filter(x => x.adjusted).length, last = cq.data?.[0];
+      const val = rows.reduce((s, x) => s + Math.max(0, x.closing) * costOf(x.it), 0);
+      S.repOut = `<div class="stats"><div class="stat big"><b>${rup(val)}</b><span>Stock value at ${dmy(r.to)} (at cost)</span></div><div class="stat"><b>${neg}</b><span>Items below zero now</span></div><div class="stat"><b>${last ? dmy(last.date) : '—'}</b><span>${last ? `Last ${last.kind === 'opening' ? 'opening stock' : 'count'} · ${last.items} items · ${money(last.diff_value)} difference` : 'No stock count yet — do one under Stock count'}</span></div></div>
+<p class="mut">Opening + purchased − sold ± adjustments = closing, in each item's base unit. Adjustments are stock counts, manual edits and merges (${adj} items). Stock history starts from 8 Dec 2026.</p>
+${table(['Item', 'Unit', 'Opening', 'Purchased', 'Sold', 'Adjusted', 'Closing', 'Now'], rows.map(x => [x.it.n, x.it.u, num(x.opening), num(x.purchased), num(x.sold), x.adjusted ? (x.adjusted > 0 ? '+' : '') + num(x.adjusted) : '', num(x.closing), num(x.now_stock)]), [2, 3, 4, 5, 6, 7])}
+${csvBtn('stock-reconciliation', ['Item', 'Unit', 'Opening', 'Purchased', 'Sold', 'Adjusted', 'Closing', 'Now', 'Cost per unit'], rows.map(x => [x.it.n, x.it.u, x.opening, x.purchased, x.sold, x.adjusted, x.closing, x.now_stock, costOf(x.it)]))}`;
+      el.innerHTML = S.repOut; return;
+    }
     if (r.t === 'coll') {
       const ps = await fetchAll('payments', '*', q => q.eq('kind', 'in').gte('date', r.from).lte('date', r.to).order('date'));
       const bm = {}; ps.forEach(p => bm[p.mode] = (bm[p.mode] || 0) + +p.amount); const tot = ps.reduce((s, p) => s + +p.amount, 0);
@@ -762,13 +816,37 @@ async function runRep() {
     }
     const inv = (await fetchAll('invoices', '*', q => q.eq('cancelled', false).gte('date', r.from).lte('date', r.to).order('date').order('seq'))).map(mInv);
     const T = k => r2(inv.reduce((s, i) => s + (i[k] || 0), 0)); let h = '';
+    if (r.t === 'pl') {
+      const ex = await fetchAll('expenses', '*', q => q.gte('date', r.from).lte('date', r.to));
+      const sales = T('taxable'); let cogs = 0, est = 0; const byU = {};
+      inv.forEach(i => { let ic = 0; i.lines.forEach(l => { const x = lineCost(l); ic += x.c; if (x.est) est++ }); cogs += ic; const u = byU[staffName(i.by) || 'Not recorded'] ??= { s: 0, c: 0, n: 0 }; u.s += i.taxable; u.c += ic; u.n++ });
+      const gp = sales - cogs, byC = {}; ex.forEach(e => byC[e.category] = (byC[e.category] || 0) + +e.amount);
+      const exT = ex.reduce((s, e) => s + +e.amount, 0), net = gp - exT, pct = v => sales ? (100 * v / sales).toFixed(1) + '%' : '—';
+      S.repOut = `<div class="stats"><div class="stat big"><b>${rup(net)}</b><span>Net profit · ${pct(net)} of sales</span></div><div class="stat"><b>${rup(gp)}</b><span>Gross profit · ${pct(gp)}</span></div><div class="stat"><b>${rup(exT)}</b><span>Expenses</span></div></div>
+<div class="sheet plt"><div class="tot" style="max-width:none"><div>Sales (excl. GST) · ${inv.length} bills</div><div>${money(sales)}</div><div>Cost of goods sold</div><div>− ${money(cogs)}</div><div><b style="color:var(--ink)">Gross profit</b></div><div><b>${money(gp)}</b></div>${Object.entries(byC).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div>${esc(k)}</div><div>− ${money(v)}</div>`).join('')}<div><b style="color:var(--ink)">Net profit</b></div><div><b class="${net < 0 ? 'due' : ''}">${money(net)}</b></div></div></div>
+${est ? `<p class="mut">${est} bill lines are from before costs were recorded on each bill; their cost uses today's average cost.</p>` : ''}
+<h2 style="margin-top:16px">Gross profit by staff</h2>${table(['Billed by', 'Bills', 'Sales', 'Gross profit', 'Margin'], Object.entries(byU).sort((a, b) => (b[1].s - b[1].c) - (a[1].s - a[1].c)).map(([k, o]) => [k, o.n, money(o.s), money(o.s - o.c), o.s ? (100 * (o.s - o.c) / o.s).toFixed(1) + '%' : '—']), [1, 2, 3, 4])}
+${csvBtn('profit-and-loss', ['Line', 'Amount'], [['Sales excl GST', r2(sales)], ['Cost of goods sold', r2(cogs)], ['Gross profit', r2(gp)], ...Object.entries(byC).map(([k, v]) => ['Expense: ' + k, r2(v)]), ['Net profit', r2(net)]])}
+<p class="mut">Net profit is only as complete as the expenses entered under Expenses.</p>`;
+      el.innerHTML = S.repOut; return;
+    }
     if (!inv.length) { S.repOut = '<p class="empty">No bills in this range.</p>'; el.innerHTML = S.repOut; return }
+    if (r.t === 'profit') {
+      const bi = {}; inv.forEach(i => i.lines.forEach(l => { const id = S.items[l.iid]?.mi ? String(S.items[l.iid].mi) : l.iid; const it = S.items[id]; const o = bi[id] ??= { n: it?.n || l.n, u: it?.u || l.bu || l.u, q: 0, s: 0, c: 0, est: 0 }; const x = lineCost(l); o.q += +l.q * (+l.f || 1); o.s += +l.tv; o.c += x.c; if (x.est) o.est++ }));
+      const rows = Object.values(bi).map(o => ({ ...o, p: o.s - o.c, m: o.s ? 100 * (o.s - o.c) / o.s : 0 })).sort((a, b) => b.p - a.p);
+      const tp = rows.reduce((s, o) => s + o.p, 0), loss = rows.filter(o => o.p < 0);
+      S.repOut = `<div class="stats"><div class="stat big"><b>${rup(tp)}</b><span>Gross profit from ${rows.length} items</span></div><div class="stat"><b class="${loss.length ? 'due' : ''}">${loss.length}</b><span>Items sold at a loss</span></div></div>
+${loss.length ? `<div class="sheet" style="border-color:var(--red)"><b class="due">Sold below cost</b>${table(['Item', 'Qty', 'Sales', 'Loss'], loss.sort((a, b) => a.p - b.p).map(o => [o.n, num(o.q) + ' ' + o.u, money(o.s), money(o.p)]), [1, 2, 3])}</div>` : ''}
+${table(['Item', 'Qty', 'Sales', 'Cost', 'Profit', 'Margin'], rows.map(o => [o.n, num(o.q) + ' ' + o.u, money(o.s), money(o.c), money(o.p), o.m.toFixed(1) + '%']), [1, 2, 3, 4, 5])}
+${csvBtn('item-profit', ['Item', 'Qty', 'Unit', 'Sales excl GST', 'Cost', 'Profit', 'Margin %'], rows.map(o => [o.n, r2(o.q), o.u, r2(o.s), r2(o.c), r2(o.p), r2(o.m)]))}`;
+      el.innerHTML = S.repOut; return;
+    }
     if (r.t === 'sales') {
       const byP = {}, byU = {}; inv.forEach(i => { const o = byP[i.cid] ??= { n: i.cn, c: 0, t: 0 }; o.c++; o.t += i.total; const u = byU[staffName(i.by) || 'Not recorded'] ??= { c: 0, t: 0 }; u.c++; u.t += i.total });
       const pr = Object.values(byP).sort((a, b) => b.t - a.t), ur = Object.entries(byU).sort((a, b) => b[1].t - a[1].t);
       h = `<div class="stats"><div class="stat big"><b>${rup(T('total'))}</b><span>${inv.length} bills</span></div><div class="stat"><b>${rup(T('taxable'))}</b><span>Taxable value</span></div><div class="stat"><b>${rup(T('cgst') + T('sgst') + T('igst'))}</b><span>GST</span></div></div><h2>By staff</h2>${table(['Billed by', 'Bills', 'Amount'], ur.map(([k, o]) => [k, o.c, money(o.t)]), [1, 2])}<h2 style="margin-top:18px">By customer</h2>${table(['Customer', 'Bills', 'Amount'], pr.map(p => [p.n, p.c, money(p.t)]), [1, 2])}<h2 style="margin-top:18px">All bills</h2>${table(['Date', 'Bill', 'Customer', 'Billed by', 'Taxable', 'GST', 'Total'], inv.map(i => [dmy(i.d), i.no, i.cn, staffName(i.by), money(i.taxable), money(i.cgst + i.sgst + i.igst), money(i.total)]), [4, 5, 6])}${csvBtn('sales-register', ['Date', 'Bill', 'Customer', 'GSTIN', 'Billed by', 'Taxable', 'CGST', 'SGST', 'IGST', 'Round off', 'Total', 'Received'], inv.map(i => [i.d, i.no, i.cn, i.cg || '', staffName(i.by), i.taxable, i.cgst, i.sgst, i.igst, i.ro, i.total, i.rcv || 0]))}`
     } else if (r.t === 'items') {
-      const bi = {}; inv.forEach(i => i.lines.forEach(l => { const o = bi[l.iid] ??= { n: l.n, u: l.u, q: 0, a: 0, tv: 0, c: 0 }; o.q += +l.q; o.a += +l.amt; o.tv += +l.tv; o.c += +l.q * (S.items[l.iid]?.pp || 0) }));
+      const bi = {}; inv.forEach(i => i.lines.forEach(l => { const o = bi[l.iid] ??= { n: l.n, u: l.bu || l.u, q: 0, a: 0, tv: 0, c: 0 }; o.q += +l.q * (+l.f || 1); o.a += +l.amt; o.tv += +l.tv; o.c += lineCost(l).c }));
       const rows = Object.values(bi).sort((a, b) => b.a - a.a); const mx = rows[0]?.a || 1;
       h = `<h2>${rows.length} items sold · ${money(rows.reduce((s, x) => s + x.a, 0))}</h2>${bars(rows.slice(0, 10).map(x => [x.n, x.a]), mx)}${table(['Item', 'Qty', 'Amount', 'Est. margin'], rows.map(x => [x.n, num(x.q) + ' ' + x.u, money(x.a), x.c ? (100 * (x.tv - x.c) / x.tv).toFixed(1) + '%' : '—']), [1, 2, 3])}<p class="mut">Estimated margin uses today's purchase rate on each item.</p>${csvBtn('item-sales', ['Item', 'Qty', 'Unit', 'Amount', 'Taxable', 'Est. cost'], rows.map(x => [x.n, r2(x.q), x.u, r2(x.a), r2(x.tv), r2(x.c)]))}`
     } else if (r.t === 'route') {
@@ -783,12 +861,93 @@ async function runRep() {
   } catch (e) { el.innerHTML = '<p class="empty">Could not load: ' + esc(errMsg(e)) + '</p>' }
 }
 
+/* ---------- expenses ---------- */
+const EXCATS = ['Salary', 'Rent', 'Fuel', 'Vehicle repair', 'Electricity', 'Loading / hamali', 'Tea & food', 'Phone & internet', 'Shop maintenance', 'Other'];
+async function loadExp() { const { data, error } = await sb.from('expenses').select('*').gte('date', S.expM + '-01').lte('date', monthEnd(S.expM)).order('date', { ascending: false }).order('id', { ascending: false }); if (error) throw error; S.exps = data }
+function vExpenses() {
+  const xs = S.exps || [], tot = xs.reduce((s, e) => s + +e.amount, 0), byC = {}; xs.forEach(e => byC[e.category] = (byC[e.category] || 0) + +e.amount);
+  const mx = Math.max(1, ...Object.values(byC));
+  return `<h1>Expenses</h1><p class="sub">${money(tot)} spent this month</p>
+<div class="row" style="margin-bottom:12px"><input type="month" id="expm" value="${esc(S.expM)}" style="max-width:200px"><button class="btn p" data-act="newexp">+ Add expense</button></div>
+${Object.keys(byC).length ? `<div class="sheet">${bars(Object.entries(byC).sort((a, b) => b[1] - a[1]), mx)}</div>` : ''}
+<div class="sheet">${S.exps ? (xs.length ? `<div class="plist">${xs.map(e => `<div class="prow" style="cursor:default"><span class="t"><b>${esc(e.category)}${e.note ? ' · <span style="font-weight:400">' + esc(e.note) + '</span>' : ''}</b><small>${dmy(e.date)} · ${esc(e.mode)}${e.created_by ? ' · ' + esc(staffName(e.created_by)) : ''}</small></span><b>${money(e.amount)}</b>${isOwner() ? `<button class="x" data-act="expdel" data-id="${e.id}" aria-label="Delete expense">×</button>` : ''}</div>`).join('')}</div>` : '<p class="empty">No expenses this month.</p>') : '<p class="empty">Loading…</p>'}</div>`;
+}
+function newExpense() {
+  dbox.innerHTML = `<h2>Add expense</h2><form id="expf" class="grid2"><label class="f">Date<input type="date" name="date" value="${today()}"></label><label class="f">Category<input name="category" list="excl" required placeholder="Salary, rent, fuel…"><datalist id="excl">${EXCATS.map(c => `<option value="${c}">`).join('')}</datalist></label>
+<label class="f">Amount (₹)<input name="amount" inputmode="decimal" required></label><label class="f">Paid by<select name="mode">${['Cash', 'UPI', 'Bank', 'Cheque'].map(m => `<option>${m}</option>`).join('')}</select></label>
+<label class="f" style="grid-column:1/-1">Note<input name="note" placeholder="e.g. Vinay salary Nov, diesel KA-29"></label>
+<div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="expsb">Save</button></div></form>`; dlg.hidden = false;
+  $('#expf').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const amt = r2(+f.amount); if (!(amt > 0)) return toast('Enter an amount');
+    $('#expsb').disabled = true;
+    const { error } = await sb.from('expenses').insert({ date: f.date, category: f.category.trim(), amount: amt, mode: f.mode, note: f.note || '', client_ref: uuid() });
+    if (error) { $('#expsb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
+    toast(`${money(amt)} ${f.category} saved`); closeDlgQuiet(); S.expM = f.date.slice(0, 7); await refresh(['exp']); render();
+  };
+}
+
+/* ---------- stock count / opening stock ---------- */
+async function loadCounts() { const { data } = await sb.from('stock_counts').select('id,date,kind,items,diff_value,note,created_by').order('id', { ascending: false }).limit(10); S.counts = data || [] }
+function vStockCount() {
+  const C = S.cnt, q = (S.q.cnt || '').toLowerCase().trim(), cats = catNames(), cc = S.ccat ?? '';
+  const rows = Object.values(S.items).filter(i => i.on !== 0 && (!cc || (i.cat || '') === (cc === '__other' ? '' : cc)) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '')).toLowerCase().includes(w)))).sort(itemCmp);
+  const ent = Object.entries(C.vals).filter(([, v]) => v !== '' && v != null && S.items[_id(v)] !== null);
+  let dv = 0; ent.forEach(([id, v]) => { const it = S.items[id]; if (it) dv += (+v - it.st) * costOf(it) });
+  return `<h1>Stock count</h1><p class="sub">Count what is on the shelf and type it in. Saving sets the app's stock to your count and records the difference.</p>
+<div class="row" style="margin-bottom:10px"><div class="seg"><button class="${C.kind === 'count' ? 'on' : ''}" data-act="cntkind" data-k="count">Physical count</button>${isOwner() ? `<button class="${C.kind === 'opening' ? 'on' : ''}" data-act="cntkind" data-k="opening">Opening stock</button>` : ''}</div><input id="cntnote" class="grow" placeholder="Note, e.g. Godown count Dec" value="${esc(C.note || '')}"></div>
+${C.kind === 'opening' ? '<p class="mut">Opening stock is the starting point for stock reconciliation. Do it once, when you begin using the app fully.</p>' : ''}
+<div class="tool"><input id="cntq" class="grow" placeholder="Search item" value="${esc(S.q.cnt || '')}" data-q="cnt"></div>
+<div class="cchips"><button class="cchip ${!cc ? 'on' : ''}" data-act="ccat" data-k="">All</button>${cats.map(x => `<button class="cchip ${cc === (x || '__other') ? 'on' : ''}" data-act="ccat" data-k="${esc(x || '__other')}">${esc(catLabel(x))}</button>`).join('')}</div>
+<div class="ilist">${rows.slice(0, 250).map(i => { const v = C.vals[i.id]; const d = v !== undefined && v !== '' ? r2(+v - i.st) : null; return `<div class="srow ${v !== undefined && v !== '' ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><span class="mut">In app: ${num(i.st)} ${esc(i.u)}</span><span id="cd_${esc(i.id)}" class="${d ? (d < 0 ? 'due' : 'neg') : 'mut'}">${d === null ? '' : d === 0 ? 'Matches' : (d > 0 ? '+' : '') + num(d) + ' ' + esc(i.u)}</span></div><div class="sq"><input data-cntid="${esc(i.id)}" id="cnt_${esc(i.id)}" value="${esc(v ?? '')}" inputmode="decimal" placeholder="Count" aria-label="Counted quantity of ${esc(i.n)}"><small>${esc(i.u)}</small></div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
+<div class="cartbar"><div class="cbsum"><b>${ent.length} counted</b><span class="${dv < 0 ? 'due' : ''}">${dv ? (dv > 0 ? '+' : '') + money(dv) : ''}</span></div>${ent.length ? '<button class="btn" data-act="cntclear">Clear</button>' : ''}<button class="btn p" id="cntsave" data-act="cntsave">Save ${C.kind === 'opening' ? 'opening stock' : 'count'}</button></div>
+${(S.counts || []).length ? `<div class="sheet" style="margin-top:14px"><h2>Earlier counts</h2>${table(['Date', 'Type', 'Items', 'Difference'], S.counts.map(c => [dmy(c.date), c.kind === 'opening' ? 'Opening stock' : 'Count', c.items, money(c.diff_value)]), [2, 3])}</div>` : ''}`;
+}
+const _id = v => v;
+async function saveCount() {
+  const C = S.cnt, lines = Object.entries(C.vals).filter(([, v]) => v !== '' && v != null && !isNaN(+v)).map(([id, v]) => ({ item_id: +id, counted: +v }));
+  if (!lines.length) return toast('Type a counted quantity first');
+  if (!navigator.onLine) return toast('Saving a stock count needs internet');
+  if (!await ask(`Set stock for ${lines.length} item${lines.length === 1 ? '' : 's'} to what you counted? The differences are recorded.`, C.kind === 'opening' ? 'Save opening stock' : 'Save count')) return;
+  closeDlgQuiet(); $('#cntsave').disabled = true;
+  const { data, error } = await sb.rpc('save_stock_count', { p: { kind: C.kind, note: C.note || '', lines } });
+  if (error) { $('#cntsave').disabled = false; return toast('Not saved: ' + errMsg(error)) }
+  S.cnt = { kind: 'count', vals: {}, note: '' }; lsSet('cnt', S.cnt); toast(`Saved — ${data.items} items, difference ${money(data.diff_value)}`); S.lastMaster = 0; await loadMaster(true); await loadCounts(); render();
+}
+
+/* ---------- merge duplicates (owner) ---------- */
+function vMerge() {
+  if (!isOwner()) return '<h1>Merge duplicates</h1><p class="sub">Only the owner can merge.</p>';
+  const M = S.mg, k = M.kind, q = (M.q || '').toLowerCase().trim();
+  const src = k === 'items' ? Object.values(S.items) : Object.values(k === 'sup' ? S.sup : S.cust);
+  const rows = src.filter(x => x.on !== 0 && (!q || q.split(/\s+/).every(w => (x.n + ' ' + (x.m || '') + ' ' + (x.cat || x.r || '')).toLowerCase().includes(w)))).sort((a, b) => a.n.localeCompare(b.n)).slice(0, 80);
+  const keep = M.keep && (k === 'items' ? S.items : k === 'sup' ? S.sup : S.cust)[M.keep]; const rem = Object.keys(M.rem).filter(id => M.rem[id] && id !== M.keep);
+  return `<h1>Merge duplicates</h1><p class="sub">Search the repeated name, tap <b>Keep</b> on the one to keep, tick the copies, then Merge. Old bills stay; stock, balances and history move to the kept one.</p>
+<div class="row" style="margin-bottom:10px"><div class="seg">${[['items', 'Items'], ['cust', 'Customers'], ['sup', 'Suppliers']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-act="mgkind" data-k="${v}">${l}</button>`).join('')}</div></div>
+<div class="tool"><input id="mgq" class="grow" placeholder="Search, e.g. clap hand" value="${esc(M.q || '')}"></div>
+<div class="plist">${rows.map(x => `<div class="prow" style="cursor:default"><span class="t"><b>${esc(x.n)}</b><small>${k === 'items' ? `Stock ${num(x.st)} ${esc(x.u)} · ${esc(x.cat || '')}` : `${esc(x.m || '')} ${esc(x.r || '')} · balance ${money(x.bal || 0)}`}</small></span><button class="btn sm ${M.keep === x.id ? 'p' : ''}" data-act="mgkeep" data-id="${esc(x.id)}">Keep</button>${M.keep && M.keep !== x.id ? `<label class="chk" style="font-size:14px"><input type="checkbox" data-mgrem="${esc(x.id)}" ${M.rem[x.id] ? 'checked' : ''}> Merge</label>` : ''}</div>`).join('') || '<p class="empty">No match.</p>'}</div>
+<div class="cartbar"><div class="cbsum"><span>${keep ? `Keep <b>${esc(keep.n)}</b> · merge ${rem.length}` : 'Choose the one to keep'}</span></div><button class="btn p" data-act="mgdo" ${keep && rem.length ? '' : 'disabled'}>Merge</button></div>`;
+}
+async function doMerge() {
+  const M = S.mg, k = M.kind, src = k === 'items' ? S.items : k === 'sup' ? S.sup : S.cust, keep = src[M.keep];
+  const rem = Object.keys(M.rem).filter(id => M.rem[id] && id !== M.keep).map(id => src[id]).filter(Boolean);
+  if (!keep || !rem.length) return;
+  if (k === 'items') { const bad = rem.filter(x => x.u !== keep.u); if (bad.length) return toast(`${bad[0].n} is counted in ${bad[0].u}, ${keep.n} in ${keep.u}. Set the same base unit first.`) }
+  if (!await ask(`Merge ${rem.map(x => x.n).join(', ')} into ${keep.n}? This can't be undone.`, 'Merge')) return;
+  closeDlgQuiet();
+  const { error } = k === 'items' ? await sb.rpc('merge_items', { p: { keep: +keep.id, remove: rem.map(x => ({ id: +x.id })) } }) : await sb.rpc('merge_parties', { p: { kind: k, keep: +keep.id, remove: rem.map(x => +x.id) } });
+  if (error) return toast('Not merged: ' + errMsg(error));
+  S.mg = { kind: k, keep: '', rem: {}, q: M.q }; toast(`Merged into ${keep.n}`); S.lastMaster = 0; await loadMaster(true); render();
+}
+
 /* ---------- more, company, staff ---------- */
 function vMore() {
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
 <button class="card" data-go="payments"><b>Payments</b><span>Money received from shops and paid to suppliers</span></button>
 <button class="card" data-go="purchases"><b>Purchases</b><span>Supplier bills — adds stock</span></button>
-<button class="card" data-go="reports"><b>Reports</b><span>Sales, items, routes, outstanding, stock, GST, collections</span></button>
+<button class="card" data-go="reports"><b>Reports</b><span>Profit & loss, item profit, stock reconciliation, sales, GST, outstanding</span></button>
+<button class="card" data-go="expenses"><b>Expenses</b><span>Salary, rent, fuel, vehicle and other costs</span></button>
+<button class="card" data-go="stockcount"><b>Stock count</b><span>Count shelves, fix stock, record opening stock</span></button>
+${isOwner() ? '<button class="card" data-go="merge"><b>Merge duplicates</b><span>Join repeated items, shops or suppliers into one</span></button>' : ''}
 ${isOwner() ? `<button class="card" data-go="company"><b>Business details</b><span>Name, GSTIN, bill numbering, bank, paper size</span></button><button class="card" data-go="staff"><b>Staff logins</b><span>Add counter staff and salesmen, reset passwords</span></button>` : ''}
 <button class="card" data-act="logout"><b>Log out</b><span>Sign out of this phone</span></button></div>`
 }
@@ -802,6 +961,7 @@ function vCompany() {
 <label class="f">Bill number prefix<input name="prefix" value="${esc(c.prefix)}"></label><label class="f">Next bill number<input name="next_no" inputmode="numeric" value="${esc(c.next_no)}"></label>
 <label class="f" style="grid-column:1/-1">Bank details (printed on bill)<textarea name="bank" placeholder="Bank name, A/c no., IFSC, UPI ID">${esc(c.bank)}</textarea></label>
 <label class="f" style="grid-column:1/-1">Terms<input name="terms" value="${esc(c.terms)}"></label>
+<label class="chk" style="grid-column:1/-1"><input type="checkbox" name="require_cost" value="1" ${c.require_cost !== false ? 'checked' : ''}> Don't allow billing an item that has no purchase rate</label>
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button class="btn p">Save details</button></div></form>`
 }
 function vStaff() {
@@ -813,8 +973,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -828,6 +988,17 @@ document.addEventListener('click', async e => {
     case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
     case 'additem': return addItem(ds.id);
     case 'back': return back();
+    case 'newexp': return newExpense();
+    case 'expdel': { if (!await ask('Delete this expense?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('expenses').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); await refresh(['exp']); render(); return }
+    case 'cntkind': S.cnt.kind = ds.k; lsSet('cnt', S.cnt); render(); return;
+    case 'ccat': S.ccat = ds.k; render(); return;
+    case 'cntclear': if (!await ask('Clear all counted quantities?', 'Clear')) return; closeDlgQuiet(); S.cnt.vals = {}; lsSet('cnt', S.cnt); render(); return;
+    case 'cntsave': return saveCount();
+    case 'mgkind': S.mg = { kind: ds.k, keep: '', rem: {}, q: '' }; render(); return;
+    case 'mgkeep': S.mg.keep = ds.id; S.mg.rem = {}; render(); return;
+    case 'mgdo': return doMerge();
+    case 'ualtadd': { const box = $('#ualt'); box.insertAdjacentHTML('beforeend', altRow({ u: 'CASE' })); return }
+    case 'ualtdel': b.closest('.arow2')?.remove(); return;
     case 'pfilt': S.pf = ds.k; render(); return;
     case 'icat': S.icat = ds.k; render(); return;
     case 'imgdel': S._imgDel = true; S._img = null; e.target.closest('.ithumb')?.remove(); return;
@@ -873,7 +1044,7 @@ document.addEventListener('click', async e => {
     case 'billfor': if (!S.draft) S.draft = blankBill(); S.draft.cid = ds.id; closeDlgQuiet(); go('bill'); return;
     case 'newpay': closeDlgQuiet(); return newPay(ds.k, ds.id);
     case 'edititem': return editItem(ds.id);
-    case 'rept': S.rep.t = ds.k; S.repOut = ''; render(); return;
+    case 'rept': S.rep.t = ds.k; S.repOut = ''; render(); return runRep();
     case 'rquick': { const t = today(); if (ds.k === 'today') { S.rep.from = S.rep.to = t } else if (ds.k === 'month') { S.rep.from = t.slice(0, 8) + '01'; S.rep.to = t } else { const d = new Date(); S.rep.from = ymd(new Date(d.getFullYear(), d.getMonth() - 1, 1)); S.rep.to = ymd(new Date(d.getFullYear(), d.getMonth(), 0)) } render(); return runRep() }
     case 'runrep': return runRep();
     case 'csv': try { await saveFile(S._csv.name + '-' + today() + '.csv', btoa(unescape(encodeURIComponent(S._csv.data))), 'text/csv') } catch (x) { if (!/cancel/i.test(errMsg(x))) toast('Could not save: ' + errMsg(x)) } return;
@@ -893,6 +1064,10 @@ document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
+  if (ds.li != null && ds.lf === 'u') return;
+  if (ds.cntid) { const id = ds.cntid, it = S.items[id]; S.cnt.vals[id] = t.value; lsSet('cnt', S.cnt); const el = document.getElementById('cd_' + id); if (el && it) { const d = t.value === '' ? null : r2(+t.value - it.st); el.className = d ? (d < 0 ? 'due' : 'neg') : 'mut'; el.textContent = d === null ? '' : d === 0 ? 'Matches' : (d > 0 ? '+' : '') + num(d) + ' ' + it.u } clearTimeout(S._cnT); S._cnT = setTimeout(() => { const a = document.activeElement?.id; render(); if (a) document.getElementById(a)?.focus() }, 900); return }
+  if (t.id === 'cntnote') { S.cnt.note = t.value; lsSet('cnt', S.cnt); return }
+  if (t.id === 'mgq') { S.mg.q = t.value; clearTimeout(S._mgT); S._mgT = setTimeout(render, 250); return }
   if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; if (S.view === 'cart') { clearTimeout(S._crT); S._crT = setTimeout(render, 500); if (!S.editInv) lsSet('draft', S.draft); return } return updTotals() }
   if (ds.bf) { S.draft[ds.bf] = t.value; return updTotals() }
   if (ds.cf) { curDraft()[ds.cf] = t.value; if (!S.editInv) lsSet('draft', S.draft); return }
@@ -908,6 +1083,10 @@ document.addEventListener('change', e => {
   else if (t.id === 'rfrom') S.rep.from = t.value; else if (t.id === 'rto') S.rep.to = t.value;
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
+  else if (t.id === 'expm' && t.value) { S.expM = t.value; S.exps = null; render(); refresh(['exp']) }
+  else if (t.dataset.mgrem) { S.mg.rem[t.dataset.mgrem] = t.checked; render() }
+  else if (t.dataset.lf === 'u' && t.dataset.li != null) { const d = curDraft(); const l = d.lines[+t.dataset.li]; if (l) { setUnit(l, t.value, S.view === 'purchase'); if (!S.editInv && S.view !== 'purchase') lsSet('draft', S.draft); render() } }
+  else if (t.dataset.suid) { const id = t.dataset.suid; (S.su ??= {})[id] = t.value; const l = curDraft().lines.find(x => x.iid === id); if (l) setUnit(l, t.value, false); render() }
   else if (t.id === 'hroute' || t.id === 'proute') { S.route = t.value; lsSet('route', t.value); render() }
   else if (t.id === 'imgf' && t.files[0]) { S._img = t.files[0]; S._imgDel = true; const box = $('#imgs'); box.querySelector('.ithumb')?.remove(); const d = document.createElement('div'); d.className = 'ithumb'; d.innerHTML = '<img alt="New photo"><button type="button" class="idel" data-act="imgdel" aria-label="Remove photo">×</button>'; d.querySelector('img').src = URL.createObjectURL(t.files[0]); box.prepend(d) }
 });
@@ -921,7 +1100,7 @@ document.addEventListener('submit', async e => {
     e.preventDefault(); const er = $('#aerr'); er.textContent = 'Setting up…';
     try { await staffCall({ action: 'bootstrap', ...fd }); const { error } = await sb.auth.signInWithPassword({ email: emailOf(fd.mobile), password: fd.password }); if (error) throw error; S.authView = 'login' } catch (x) { er.textContent = errMsg(x) }
   } else if (f.id === 'cof') {
-    e.preventDefault(); fd.next_no = Math.max(1, parseInt(fd.next_no) || 1);
+    e.preventDefault(); fd.next_no = Math.max(1, parseInt(fd.next_no) || 1); fd.require_cost = fd.require_cost === '1';
     const { error } = await sb.from('company').update(fd).eq('id', 1); if (error) return toast('Not saved: ' + errMsg(error)); await loadMaster(true); toast('Details saved'); render();
   } else if (f.id === 'stf') {
     e.preventDefault(); $('#stfb').disabled = true;
