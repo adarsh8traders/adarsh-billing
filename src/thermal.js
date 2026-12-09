@@ -56,7 +56,6 @@ ${inter ? `<div class="row"><span>IGST</span><span>${f2(i.igst)}</span></div>` :
 <div class="row"><span>Round off</span><span>${f2(i.ro)}</span></div>
 <div class="box"><div class="row tot"><span>Amount payable</span><span>₹ ${f2(i.total)}</span></div></div>
 ${+i.rcv ? `<div class="row"><span>Received (${esc(i.mode)})</span><span>${f2(i.rcv)}</span></div><div class="row"><span>Balance on this bill</span><span>${f2(i.total - i.rcv)}</span></div>` : ''}
-${x.outstanding != null ? `<div class="row b"><span>Total outstanding</span><span>₹ ${f2(x.outstanding)}</span></div>` : ''}
 <div class="s">Rupees ${esc(x.words || '')} only</div>
 ${bank.length ? `<hr><div class="s b">Bank details</div>${bank.map(b => `<div class="s">${esc(b)}</div>`).join('')}` : ''}
 ${i.note ? `<hr><div class="s">Notes: ${esc(i.note)}</div>` : ''}

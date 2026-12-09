@@ -576,7 +576,7 @@ async function savePdf(i) {
   catch (e) { if (!/cancel/i.test(errMsg(e))) toast('PDF failed: ' + errMsg(e)) }
 }
 function printThermal(i) {
-  try { printHTML(thermalHTML(i, S.co, { by: staffName(i.by), route: S.cust[i.cid]?.r || '', outstanding: S.cust[i.cid]?.bal, words: words(i.total) })) }
+  try { printHTML(thermalHTML(i, S.co, { by: staffName(i.by), route: S.cust[i.cid]?.r || '', words: words(i.total) })) }
   catch (e) { toast('Could not print: ' + errMsg(e)) }
 }
 async function cancelInv(i) {
