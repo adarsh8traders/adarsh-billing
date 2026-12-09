@@ -90,6 +90,7 @@ async function refresh(what = []) {
     if (what.includes('pay') || S.view === 'payments' || S.view === 'home' || S.view === 'parties') jobs.push(loadPays());
     if (what.includes('pur') || S.view === 'purchases') jobs.push(loadPurs());
     if (what.includes('exp') || S.view === 'expenses') jobs.push(loadExp());
+    if (S.view === 'home' || S.view === 'audit' || what.includes('aud')) jobs.push(loadAudToday());
     if (S.view === 'stockcount') jobs.push(loadCounts());
     await Promise.all(jobs);
   } catch (e) { if (isRetryable(e)) S.offline = true; else toast('Could not load: ' + errMsg(e)) }
@@ -164,7 +165,7 @@ const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parti
 const isDelivery = () => S.me?.role === 'delivery';
 const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['daybook', 'Day book'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
 const DELIV_OK = ['deliv', 'daybook', 'more'];
-const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
+const MORE = ['audit', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -185,10 +186,11 @@ function render() {
   main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${whoBadge()}</div>` : '') + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase' || S.view === 'cart') updTotals();
   if (S.view === 'track') drawTrackMap().catch(() => { });
+  if (S.view === 'home') auditPopup();
   if (S.view === 'daybook' && isOwner() && S.db?.calc) loadDbList().catch(() => { });
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv', 'audit'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -250,6 +252,7 @@ const TICON = {
   payments: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16" cy="14.5" r="1.6"/>',
   purchases: '<path d="M3 7h12v10H3zM15 10h4l2 3v4h-6"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
   reports: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-11"/>',
+  audit: '<path d="M9 4h6v3H9zM6 5h3M15 5h3v16H6V5"/><path d="M9 12l2 2 4-4"/>',
   daybook: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   deliv: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
   expenses: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 11h6M12 11c2 0 2 4 0 4h-2l3 3"/>',
@@ -264,12 +267,12 @@ function vHome() {
   const out = Object.values(S.cust).reduce((s, c) => s + (c.bal > 0 ? c.bal : 0), 0);
   const low = Object.values(S.items).filter(i => i.on && i.st <= 0).length;
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)} · location recorded while logged in</span></div>
-<div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
+${auditBanner('m')}<div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
-<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('deliv', 'Deliveries')}${tile('daybook', 'Day book')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('deliv', 'Deliveries')}${tile('daybook', 'Day book')}${tile('audit', 'Audit')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
 ${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
   return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-<div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
+${auditBanner('d')}<div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red)"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the bill or payment marked "Problem" to see why, then fix or discard it.</p></div>` : ''}${S.offline && S.cacheAt ? `<p class="mut">Working offline · stock and balances as of ${new Date(S.cacheAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} plus your offline entries.</p>` : ''}
 <div class="row" style="margin-bottom:14px"><button class="btn p" data-go="bill">+ New bill</button><button class="btn" data-act="newpay" data-k="in">Receive payment</button><button class="btn" data-go="purchase">+ Purchase entry</button></div>
 <div class="sheet"><h2>Today's bills</h2>${inv.length ? '<div class="list">' + inv.slice(0, 8).map(rowInv).join('') + '</div>' + (inv.length > 8 ? '<button class="btn sm" data-go="bills" style="margin-top:10px">See all ' + inv.length + '</button>' : '') : '<p class="empty">No bills yet today.</p>'}</div></div>`
@@ -610,6 +613,78 @@ async function saveDeliv() {
   const { data, error } = await sb.rpc('deliver_invoice', { p: { id: i.id, status: X.st, returned: Object.keys(X.ret).filter(k => X.ret[k]).map(Number), cash: X.st === 'undelivered' ? 0 : cash, upi: X.st === 'undelivered' ? 0 : upi, credit_by: X.cr, note: X.note, lat: fx?.lat ?? null, lng: fx?.lng ?? null } });
   if (error) { b.disabled = false; b.textContent = 'Save'; return toast('Not saved: ' + errMsg(error)) }
   toast(`${i.no} — ${DST[data.dstatus][0]}${got ? ' · ' + money(got) + ' collected' : ''}`); closeDlgQuiet(); S.dv.rows = null; S.lastMaster = 0; refresh(['master', 'day', 'today', 'pay']).catch(() => { }); render();
+}
+
+/* ---------- stock audit (Mon–Sat, by category) ---------- */
+const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const istDow = (d = today()) => new Date(d + 'T12:00:00+05:30').getUTCDay();
+const auditCats = (d = today()) => { const w = istDow(d), plan = S.co?.audit_plan || {}; return w ? catNames().map(c => c || 'Other').filter(c => +plan[c] === w) : [] };
+async function loadAudToday() { const { data } = await sb.from('audits').select('category,items,mismatched,diff_value,created_by').eq('date', today()); S.audToday = data || [] }
+function auditBanner(kind) {
+  if (isDelivery()) return ''; const cats = auditCats(); if (!cats.length) return '';
+  const done = new Set((S.audToday || []).map(a => a.category)), left = cats.filter(c => !done.has(c));
+  if (!S.audToday) return '';
+  return `<button class="abanner ${left.length ? '' : 'done'} ${kind}" data-go="audit"><span class="ai">${left.length ? '📋' : '✔'}</span><span class="t"><b>${left.length ? `Today's stock audit — ${WD[istDow()]}` : 'Stock audit done for today'}</b><span>${cats.map(c => `${done.has(c) ? '✔ ' : ''}${esc(c)}`).join(' · ')}</span></span>${left.length ? '<span class="go">Start ›</span>' : ''}</button>`;
+}
+function auditPopup() {
+  if (NATIVE || isDelivery() || S.view !== 'home' || !dlg.hidden || !S.audToday) return;
+  const cats = auditCats(), done = new Set(S.audToday.map(a => a.category)), left = cats.filter(c => !done.has(c));
+  const key = 'audpop_' + today(); if (!left.length || lsGet(key)) return; lsSet(key, 1);
+  dbox.innerHTML = `<div class="apop"><div class="ai">📋</div><h2>Stock audit today</h2><p>${WD[istDow()]} — please count:</p><div class="acats">${left.map(c => `<span>${esc(c)}</span>`).join('')}</div><p class="mut">Count boxes and packets of each item. It only records the count — stock is not changed.</p><div class="row" style="gap:8px;justify-content:center"><button class="btn" data-act="close">Later</button><button class="btn p" data-act="audstart">Start audit</button></div></div>`;
+  dlg.hidden = false;
+}
+const audUnits = it => unitsOf(it).slice().sort((a, b) => b.f - a.f);
+function audKey(d, c) { return 'aud_' + d + '_' + c }
+function vAudit() {
+  const A = S.au ??= { tab: 'today', cat: '' };
+  const cats = auditCats(), done = new Set((S.audToday || []).map(a => a.category));
+  if (!A.cat) A.cat = cats.find(c => !done.has(c)) || cats[0] || '';
+  const tabs = `<div class="seg" style="margin-bottom:12px">${[['today', 'Count'], ['hist', 'History'], ...(isOwner() ? [['plan', 'Weekly plan']] : [])].map(([k, l]) => `<button class="${A.tab === k ? 'on' : ''}" data-act="audtab" data-k="${k}">${l}</button>`).join('')}</div>`;
+  if (A.tab === 'hist') { if (!A.hist) { loadAudHist().then(() => S.view === 'audit' && render()); return '<h1>Stock audit</h1>' + tabs + '<p class="empty">Loading…</p>' }
+    return `<h1>Stock audit</h1>${tabs}<div class="sheet">${A.hist.length ? `<div class="plist">${A.hist.map(a => `<button class="prow" data-act="audview" data-id="${a.id}"><span class="t"><b>${dmy(a.date)} · ${esc(a.category)}</b><small>${a.items} items · by ${esc(staffName(a.created_by) || '')}${isOwner() ? ` · ${a.mismatched ? `<span class="due">${a.mismatched} mismatched · ${money(a.diff_value)}</span>` : 'all match'}` : ''}</small></span><span class="mut">View ›</span></button>`).join('')}</div>` : '<p class="empty">No audits yet.</p>'}</div>` }
+  if (A.tab === 'plan' && isOwner()) { const plan = S.co.audit_plan || {}, all = catNames().map(c => c || 'Other');
+    return `<h1>Stock audit</h1>${tabs}<p class="sub">Choose the day each category is counted. Sunday is off.</p><div class="sheet">${[1, 2, 3, 4, 5, 6].map(w => { const cs = all.filter(c => +plan[c] === w); const n = cs.reduce((t, c) => t + Object.values(S.items).filter(i => i.on !== 0 && !i.mi && (i.cat || 'Other') === c).length, 0); return `<p style="margin:6px 0"><b>${WD[w]}</b> <span class="mut">· ${n} items</span></p>` }).join('')}
+<div class="plist" style="margin-top:10px">${all.map(c => `<div class="prow" style="cursor:default"><span class="t"><b>${esc(c)}</b><small>${Object.values(S.items).filter(i => i.on !== 0 && !i.mi && (i.cat || 'Other') === c).length} items</small></span><select data-aplan="${esc(c)}" style="max-width:150px"><option value="">Not counted</option>${[1, 2, 3, 4, 5, 6].map(w => `<option value="${w}"${+plan[c] === w ? ' selected' : ''}>${WD[w]}</option>`).join('')}</select></div>`).join('')}</div></div>` }
+  // count tab
+  const all = catNames().map(c => c || 'Other'), cat = A.cat;
+  const items = Object.values(S.items).filter(i => i.on !== 0 && !i.mi && (i.cat || 'Other') === cat).sort(itemCmp);
+  const dr = A.draft && A.draftKey === audKey(today(), cat) ? A.draft : (A.draftKey = audKey(today(), cat), A.draft = lsGet(A.draftKey) || {});
+  const prev = (S.audToday || []).find(a => a.category === cat);
+  const counted = items.filter(i => dr[i.id] && Object.values(dr[i.id]).some(v => v !== '' && v != null)).length;
+  return `<h1>Stock audit</h1>${tabs}<p class="sub">${cats.length ? `${WD[istDow()]}: ${cats.map(c => (done.has(c) ? '✔ ' : '') + esc(c)).join(' · ')}` : 'No category planned today.'} Counting only records — stock is not changed.</p>
+<div class="cchips">${(cats.length ? cats : []).map(c => `<button class="cchip ${c === cat ? 'on' : ''}" data-act="audcat" data-k="${esc(c)}">${done.has(c) ? '✔ ' : ''}${esc(c)}</button>`).join('')}<select id="audother" style="max-width:190px"><option value="">Other category…</option>${all.filter(c => !cats.includes(c)).map(c => `<option${c === cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+${prev ? `<p class="mut">Already saved today by ${esc(staffName(prev.created_by) || '')}. Saving again replaces it.</p>` : ''}
+<div class="alist">${items.map(i => { const us = audUnits(i), c = dr[i.id] || {}, base = us.reduce((t, x) => t + (+c[x.u] || 0) * x.f, 0), has = Object.values(c).some(v => v !== '' && v != null);
+  return `<div class="arow ${has ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><small id="ab_${esc(i.id)}">${has ? '= ' + num(base) + ' ' + esc(i.u) : ''}${isOwner() && has ? ` · system ${num(i.st)}${Math.abs(base - i.st) > 0.001 ? ` <span class="${base < i.st ? 'due' : 'neg'}">(${base - i.st > 0 ? '+' : ''}${num(r2(base - i.st))})</span>` : ' ✔'}` : ''}</small></div><div class="aus">${us.map(x => `<label><input data-aud="${esc(i.id)}" data-u="${esc(x.u)}" value="${esc(c[x.u] ?? '')}" inputmode="decimal" placeholder="0"><span>${esc(x.u)}</span></label>`).join('')}</div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div>
+<div class="cartbar"><div class="cbsum"><b>${counted} / ${items.length} counted</b><span>${esc(cat)}</span></div><button class="btn p" id="audsave" data-act="audsave" ${items.length ? '' : 'disabled'}>Save audit</button></div>`;
+}
+async function loadAudHist() { const { data } = await sb.from('audits').select('id,date,category,items,mismatched,diff_value,created_by').order('date', { ascending: false }).order('id', { ascending: false }).limit(60); S.au.hist = data || [] }
+async function saveAudit() {
+  const A = S.au, cat = A.cat, dr = A.draft || {};
+  const items = Object.values(S.items).filter(i => i.on !== 0 && !i.mi && (i.cat || 'Other') === cat).sort(itemCmp);
+  const lines = items.map(i => { const us = audUnits(i), c = dr[i.id] || {}, has = Object.values(c).some(v => v !== '' && v != null); const base = r2(us.reduce((t, x) => t + (+c[x.u] || 0) * x.f, 0)); return { item_id: +i.id, n: i.n, u: i.u, counts: Object.fromEntries(us.filter(x => c[x.u] !== '' && c[x.u] != null).map(x => [x.u, +c[x.u]])), counted: has ? base : null, system: i.st, diff: has ? r2(base - i.st) : null, value: has ? r2((base - i.st) * costOf(i)) : null } });
+  const cnt = lines.filter(l => l.counted != null);
+  if (!cnt.length) return toast('Enter at least one count');
+  const missing = lines.length - cnt.length;
+  if (missing && !await ask(`${missing} item${missing === 1 ? ' is' : 's are'} not counted. Save anyway? Uncounted items are recorded as "not counted", not zero.`, 'Save')) return;
+  closeDlgQuiet(); if (!navigator.onLine) return toast('Needs internet to save');
+  const b = $('#audsave'); b.disabled = true; b.textContent = 'Saving…';
+  const rec = { date: today(), category: cat, lines, items: cnt.length, mismatched: cnt.filter(l => Math.abs(l.diff) > 0.001).length, diff_value: r2(cnt.reduce((t, l) => t + l.value, 0)) };
+  const { data: ex } = await sb.from('audits').select('id').eq('date', today()).eq('category', cat).maybeSingle();
+  const { error } = ex ? await sb.from('audits').update({ ...rec, updated_by: S.me.id, updated_at: new Date().toISOString() }).eq('id', ex.id) : await sb.from('audits').insert(rec);
+  if (error) { b.disabled = false; b.textContent = 'Save audit'; return toast('Not saved: ' + errMsg(error)) }
+  lsSet(A.draftKey, null); A.draft = null; A.hist = null; await loadAudToday();
+  const nextCat = auditCats().find(c => !(S.audToday || []).some(a => a.category === c)); A.cat = nextCat || cat;
+  toast(`${cat} audit saved — ${rec.items} items${isOwner() ? (rec.mismatched ? `, ${rec.mismatched} mismatched` : ', all match') : ''}`); render();
+}
+async function viewAudit(id) {
+  const { data: a, error } = await sb.from('audits').select('*').eq('id', id).single(); if (error) return toast(errMsg(error));
+  const own = isOwner(), L = a.lines || [];
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">${esc(a.category)} · ${dmy(a.date)}</h2><button class="btn sm" data-act="close">Close</button></div>
+<p class="mut">Counted by ${esc(staffName(a.created_by) || '')}${a.updated_by ? ', updated by ' + esc(staffName(a.updated_by) || '') : ''} · ${a.items} items${own ? ` · ${a.mismatched} mismatched · ${money(a.diff_value)}` : ''}</p>
+${table(['Item', 'Counted', ...(own ? ['= Total', 'System', 'Diff'] : [])], L.map(l => [l.n, l.counted == null ? 'not counted' : Object.entries(l.counts || {}).map(([u, v]) => num(v) + ' ' + u).join(' + ') || '0', ...(own ? [l.counted == null ? '' : num(l.counted) + ' ' + l.u, num(l.system), l.diff == null ? '' : Math.abs(l.diff) < 0.001 ? '✔' : (l.diff > 0 ? '+' : '') + num(l.diff)] : [])]), own ? [2, 3, 4] : [])}
+${own ? csvBtn('audit-' + a.category + '-' + a.date, ['Item', 'Counts', 'Counted', 'Unit', 'System', 'Diff', 'Value'], L.map(l => [l.n, Object.entries(l.counts || {}).map(([u, v]) => v + ' ' + u).join(' + '), l.counted ?? '', l.u, l.system, l.diff ?? '', l.value ?? ''])) : ''}`;
+  dlg.hidden = false;
 }
 
 /* ---------- day book ---------- */
@@ -1212,6 +1287,7 @@ async function doMerge() {
 function vMore() {
   if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
+<button class="card" data-go="audit"><b>Stock audit</b><span>Daily category count, Mon–Sat. Records boxes and packets — does not change stock</span></button>
 <button class="card" data-go="daybook"><b>Day book</b><span>End-of-day sheet per delivery person: sale, credit, UPI, expenses, cash count</span></button>
 <button class="card" data-go="deliv"><b>Deliveries</b><span>Delivered, part delivered, came back; cash/UPI/credit collected</span></button>
 <button class="card" data-go="payments"><b>Payments</b><span>Money received from shops and paid to suppliers</span></button>
@@ -1246,8 +1322,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -1277,6 +1353,11 @@ document.addEventListener('click', async e => {
     case 'dvst': S.dx.st = ds.k; if (ds.k !== 'partial') S.dx.ret = {}; drawDeliv(); return;
     case 'dvcr': S.dx.cr = ds.k; drawDeliv(); return;
     case 'dvsave': return saveDeliv();
+    case 'audtab': S.au.tab = ds.k; S.au.hist = null; render(); return;
+    case 'audcat': S.au.cat = ds.k; render(); return;
+    case 'audsave': return saveAudit();
+    case 'audview': return viewAudit(ds.id);
+    case 'audstart': closeDlgQuiet(); return go('audit');
     case 'dbexadd': S.db.form.exps.push({ why: '', amt: '' }); render(); return;
     case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
     case 'dbsave': return saveDaybook();
@@ -1357,6 +1438,7 @@ document.addEventListener('input', e => {
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.li != null && ds.lf === 'u') return;
+  if (ds.aud && S.au) { const A = S.au; (A.draft[ds.aud] ??= {})[ds.u] = t.value; lsSet(A.draftKey, A.draft); const it = S.items[ds.aud], c = A.draft[ds.aud], base = audUnits(it).reduce((s2, x) => s2 + (+c[x.u] || 0) * x.f, 0), has = Object.values(c).some(v => v !== ''); const el = document.getElementById('ab_' + ds.aud); if (el) el.innerHTML = has ? '= ' + num(base) + ' ' + esc(it.u) + (isOwner() ? ` · system ${num(it.st)}${Math.abs(base - it.st) > 0.001 ? ` <span class="${base < it.st ? 'due' : 'neg'}">(${base - it.st > 0 ? '+' : ''}${num(r2(base - it.st))})</span>` : ' ✔'}` : '') : ''; t.closest('.arow')?.classList.toggle('has', has); const sb2 = $('.cartbar .cbsum b'); if (sb2) { const n = document.querySelectorAll('.arow.has').length; sb2.textContent = n + ' / ' + document.querySelectorAll('.arow').length + ' counted' } return }
   if (ds.od && S.od) { S.od[ds.od] = t.value; return }
   if (ds.dbf && S.db) { S.db.form[ds.dbf] = t.value; return }
   if (ds.dbe != null && S.db) { S.db.form.exps[+ds.dbe][ds.k] = t.value; if (ds.k === 'amt') { clearTimeout(S._dbT); S._dbT = setTimeout(render, 700) } return }
@@ -1382,6 +1464,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
   else if (t.dataset.dret != null && S.dx) { S.dx.ret[t.dataset.dret] = t.checked; drawDeliv() }
+  else if (t.id === 'audother' && t.value) { S.au.cat = t.value; render() }
+  else if (t.dataset.aplan != null) { const plan = { ...(S.co.audit_plan || {}) }; if (t.value) plan[t.dataset.aplan] = +t.value; else delete plan[t.dataset.aplan]; sb.from('company').update({ audit_plan: plan }).eq('id', 1).then(({ error }) => { if (error) return toast('Not saved: ' + errMsg(error)); S.co.audit_plan = plan; toast('Plan saved'); render() }) }
   else if (t.id === 'dbd' && t.value) { S.db.d = t.value; S.db.calc = null; render() }
   else if (t.id === 'dbdrv') { S.db.drv = t.value; S.db.calc = null; render() }
   else if (t.id === 'dvd' && t.value) { S.dv.d = t.value; S.dv.rows = null; render() }
