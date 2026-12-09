@@ -527,11 +527,17 @@ function cardInv(i) {
 }
 
 /* ---------- invoice view / pdf ---------- */
+function loadQty(l) {                     // line quantity for the loader: base units + boxes
+  const it = S.items[l.iid] || S.items[String(l.item_id)], f = +l.f || 1, base = r2((+l.q || 0) * f);
+  const bu = l.bu || (f === 1 ? l.u : it?.u) || l.u;
+  const big = it ? unitsOf(it).filter(x => x.f > 1).sort((a, b) => b.f - a.f)[0] : (f > 1 ? { u: l.u, f } : null);
+  return { base, bu, box: big ? r2(base / big.f) : null, bxu: big ? big.u : '' };
+}
 function invHTML(i) {
   const co = S.co;
   return `<div class="inv"><div class="hd"><b>${esc(co.name)}</b>${esc(co.addr)}<br>GSTIN ${esc(co.gstin)} · Ph ${esc(co.mobile)}<div style="font-weight:700;margin-top:6px">TAX INVOICE${i.x ? ' — CANCELLED' : ''}</div></div>
 <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div><span class="mut">Bill to</span><br><b>${esc(i.cn)}</b>${i.ca ? '<br>' + esc(i.ca) : ''}${i.cg ? '<br>GSTIN ' + esc(i.cg) : ''}${i.cm ? '<br>Ph ' + esc(i.cm) : ''}</div><div style="text-align:right">No. <b>${esc(i.no)}</b><br>Date ${dmy(i.d)}${i.veh ? '<br>Vehicle ' + esc(i.veh) : ''}</div></div>
-<div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>${i.lines.map(l => `<tr><td>${esc(l.n)}</td><td class="n">${num(l.q)} ${esc(l.u)}</td><td class="n">${money(+l.q ? l.amt / l.q : l.r)}</td><td class="n">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>
+${(() => { const L = i.lines.map(l => ({ ...l, ...loadQty(l) })), hb = L.some(l => l.box != null); return `<div class="scroll"><table class="stack"><thead><tr><th>Item</th>${hb ? '<th class="n">Box</th>' : ''}<th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(l.n)}</td>${hb ? `<td class="n" data-l="Box"><b>${l.box != null ? num(l.box) + ' ' + esc(l.bxu) : ''}</b></td>` : ''}<td class="n" data-l="Qty">${num(l.base)} ${esc(l.bu)}</td><td class="n" data-l="Rate">${money(+l.base ? l.amt / l.base : l.r)}</td><td class="n" data-l="Amount">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>${hb ? `<p style="margin:6px 0 0"><b>Total boxes to load: ${num(r2(L.reduce((s, l) => s + (+l.box || 0), 0)))}</b></p>` : ''}` })()}
 <div class="tot" style="margin-top:10px"><div>Taxable</div><div>${money(i.taxable)}</div>${i.igst ? `<div>IGST</div><div>${money(i.igst)}</div>` : `<div>CGST</div><div>${money(i.cgst)}</div><div>SGST</div><div>${money(i.sgst)}</div>`}<div>Round off</div><div>${money(i.ro)}</div></div>
 <div class="grand"><span>Total</span>${money(i.total)}</div><p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${i.rcv ? ' · Received ' + money(i.rcv) + ' (' + esc(i.mode) + ')' : ''}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
 }
@@ -540,7 +546,7 @@ function openInvoice(i) {
   dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Bill ${esc(i.no)}</h2><div class="row">${!i.x && !i.pending ? '<button class="btn sm" data-act="editinv" aria-label="Edit bill">✎ Edit</button>' : ''}<button class="btn sm" data-act="close">Close</button></div></div>${invHTML(i)}${!i.x && !i.pending && i.total - (i.rcv || 0) > 0 ? `<div class="row" style="margin-top:10px"><span class="duetag">${money(i.total - (i.rcv || 0))} due on this bill</span><button class="btn sm" data-act="paybill" data-id="${i.id}">Receive payment</button></div>` : ''}
 <div class="row" style="margin-top:14px">${NATIVE ? '' : '<button class="btn p" data-act="thermal">Print (thermal 80 mm)</button>'}<button class="btn ${NATIVE ? 'p' : ''}" data-act="pdf">${NATIVE ? 'Share PDF' : 'Download PDF'}</button><button class="btn" data-act="copyinv">Copy for WhatsApp</button>${wa.length === 10 ? `<a class="btn" href="https://wa.me/91${wa}?text=${encodeURIComponent(waText(i))}" target="_blank" rel="noopener">Send text on WhatsApp</a>` : ''}${i.pending ? `<button class="btn d" data-act="discard" data-ref="${esc(i.ref)}">Discard this bill</button>` : i.x ? '' : '<button class="btn d" data-act="cancelinv">Cancel bill</button>'}</div>${i.pending ? `<p class="${i.err ? 'due' : 'mut'}" style="margin:10px 0 0">${i.err ? 'Could not be saved: ' + esc(i.err) + '. Fix the item or customer, or discard this bill.' : 'Saved on this phone. It will be sent to the server automatically when you are online.'}</p>` : ''}`; dlg.hidden = false
 }
-function waText(i) { return `*${S.co.name}*\nBill ${i.no} · ${dmy(i.d)}\n${i.cn}\n\n` + i.lines.map(l => `${l.n}\n  ${num(l.q)} ${l.u} × ${num(l.r)} = ${num(l.amt)}`).join('\n') + `\n\n*Total: ₹${num(i.total)}*` + (i.rcv ? `\nReceived: ₹${num(i.rcv)}` : '') }
+function waText(i) { return `*${S.co.name}*\nBill ${i.no} · ${dmy(i.d)}\n${i.cn}\n\n` + i.lines.map(l => { const x = loadQty(l); return `${l.n}\n  ${x.box != null ? num(x.box) + ' ' + x.bxu + ' = ' : ''}${num(x.base)} ${x.bu} = ₹${num(l.amt)}` }).join('\n') + `\n\n*Total: ₹${num(i.total)}*` + (i.rcv ? `\nReceived: ₹${num(i.rcv)}` : '') }
 function closeDlg() { closeDlgQuiet(); render() }
 function closeDlgQuiet() { dlg.hidden = true; dbox.innerHTML = ''; curInv = null }
 async function pdfInvoice(i) {
@@ -554,12 +560,13 @@ async function pdfInvoice(i) {
   doc.setFontSize(sm ? 7.5 : 9); doc.text('Bill to', m, y); doc.setFont('helvetica', 'normal');
   const L = [i.cn, i.ca, i.cg && ('GSTIN: ' + i.cg), i.cm && ('Ph: ' + i.cm)].filter(Boolean); L.forEach((s, k) => doc.text(doc.splitTextToSize(String(s), Wd / 2)[0], m, y + 4 + k * 4));
   const Rt = [['Invoice No', i.no], ['Date', dmy(i.d)], ['Place of supply', i.pos || co.state], i.veh && ['Vehicle', i.veh]].filter(Boolean); Rt.forEach(([a, b], k) => { doc.text(a + ':', Wd - m - 48, y + k * 4); doc.text(String(b), Wd - m, y + k * 4, { align: 'right' }) });
-  y += Math.max(L.length * 4 + 4, Rt.length * 4) + 2; const inter = !!i.igst;
+  y += Math.max(L.length * 4 + 4, Rt.length * 4) + 2; const inter = !!i.igst; const LQ = i.lines.map(l => ({ ...l, ...loadQty(l) })), hb = LQ.some(l => l.box != null);
   doc.autoTable({ startY: y, margin: { left: m, right: m }, theme: 'grid', styles: { fontSize: sm ? 6.5 : 8, cellPadding: 1.4, lineColor: [180, 180, 180] }, headStyles: { fillColor: [35, 70, 200], textColor: 255 },
-    head: [['#', 'Item', 'HSN', 'Qty', 'Rate (incl. GST)', 'Amount']],
-    body: i.lines.map((l, k) => [k + 1, l.n, l.hsn || '', num(l.q) + ' ' + l.u, R(+l.q ? l.amt / l.q : l.r), R(l.amt)]),
-    columnStyles: { 0: { cellWidth: 6 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } } });
+    head: [['#', 'Item', 'HSN', ...(hb ? ['Box'] : []), 'Qty', 'Rate (incl. GST)', 'Amount']],
+    body: LQ.map((l, k) => [k + 1, l.n, l.hsn || '', ...(hb ? [l.box != null ? num(l.box) + ' ' + l.bxu : ''] : []), num(l.base) + ' ' + l.bu, R(+l.base ? l.amt / l.base : l.r), R(l.amt)]),
+    columnStyles: hb ? { 0: { cellWidth: 6 }, 3: { halign: 'right', fontStyle: 'bold' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right', fontStyle: 'bold' } } : { 0: { cellWidth: 6 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } } });
   y = doc.lastAutoTable.finalY + 4;
+  if (hb) { doc.setFont('helvetica', 'bold'); doc.setFontSize(sm ? 7.5 : 9); doc.text('Total boxes to load: ' + num(r2(LQ.reduce((s, l) => s + (+l.box || 0), 0))), m, y + 1); doc.setFont('helvetica', 'normal') }
   const ly = y;
   const T = [['Taxable value', R(i.taxable)], ...(inter ? [['IGST', R(i.igst)]] : [['CGST', R(i.cgst)], ['SGST', R(i.sgst)]]), ['Round off', R(i.ro)]];
   doc.setFontSize(sm ? 7.5 : 9); T.forEach(([a, b], k) => { doc.text(a, Wd / 2 + 8, y + 4 + k * 4.5); doc.text(b, Wd - m, y + 4 + k * 4.5, { align: 'right' }) });
@@ -588,7 +595,7 @@ async function savePdf(i) {
   catch (e) { if (!/cancel/i.test(errMsg(e))) toast('PDF failed: ' + errMsg(e)) }
 }
 function printThermal(i) {
-  try { printHTML(thermalHTML(i, S.co, { by: staffName(i.by), route: S.cust[i.cid]?.r || '', words: words(i.total) })) }
+  try { printHTML(thermalHTML(i, S.co, { load: loadQty, by: staffName(i.by), route: S.cust[i.cid]?.r || '', words: words(i.total) })) }
   catch (e) { toast('Could not print: ' + errMsg(e)) }
 }
 async function cancelInv(i) {

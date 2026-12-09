@@ -1,13 +1,16 @@
 // 80 mm thermal receipt (72 mm print width) for TVS RP 3200 Lite and similar ESC/POS printers via the OS driver.
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const f2 = x => (Math.round((+x || 0) * 100) / 100).toFixed(2);
+const bn = x => String(Math.round((+x || 0) * 100) / 100);
 const qn = x => { const n = Math.round((+x || 0) * 100) / 100; return Number.isInteger(n) ? String(n) : n.toFixed(2) };
-const incl = l => (+l.q ? (+l.amt) / (+l.q) : +l.r);
 const dmy = s => s ? s.slice(8, 10) + '-' + s.slice(5, 7) + '-' + s.slice(0, 4) : '';
 
 export function thermalHTML(i, co, x = {}) {
   const inter = !!+i.igst;
-  const qty = i.lines.reduce((s, l) => s + (+l.q || 0), 0);
+  const L = i.lines.map(l => ({ ...l, ...(x.load ? x.load(l) : { base: +l.q, bu: l.u, box: null }) }));
+  const hasBox = L.some(l => l.box != null);
+  const qty = L.reduce((s, l) => s + (+l.base || 0), 0), boxes = L.reduce((s, l) => s + (+l.box || 0), 0);
+  const rate = l => (+l.base ? (+l.amt) / (+l.base) : +l.r);
   const bank = String(co.bank || '').split(/\n/).map(s => s.trim()).filter(Boolean);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bill ${esc(i.no)}</title><style>
 @page{size:80mm 200mm;margin:0}
@@ -29,6 +32,7 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .it td{padding-top:3px}
 .nm{font-weight:700;word-break:break-word}
 .tot{font-size:16px;font-weight:700}
+.bx{font-size:13px;white-space:nowrap}
 .box{border:1.5px solid #000;padding:3px 4px;margin-top:4px}
 </style></head><body>
 <div class="row s"><span class="b">TAX INVOICE${i.x ? ' — CANCELLED' : ''}</span><span>Original for Recipient</span></div>
@@ -46,11 +50,12 @@ ${i.cm ? `<div class="s">Mobile: ${esc(i.cm)}</div>` : ''}
 ${x.route ? `<div class="s">Route: ${esc(x.route)}</div>` : ''}
 ${i.cg ? `<div class="s b">GSTIN: ${esc(i.cg)}</div>` : ''}
 <hr class="solid">
-<table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>
-${i.lines.map((l, k) => `<tr class="it"><td colspan="4" class="nm">${k + 1}. ${esc(l.n)}</td></tr><tr><td class="s">${+l.dis ? 'after disc ' + f2(l.dis) + '/unit' : ''}</td><td class="n">${qn(l.q)} ${esc(l.u)}</td><td class="n">${f2(incl(l))}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
+<table><thead><tr>${hasBox ? '<th>Box</th>' : '<th></th>'}<th class="n">Qty</th><th class="n">Rate incl. GST</th><th class="n">Amount</th></tr></thead><tbody>
+${L.map((l, k) => `<tr class="it"><td colspan="4" class="nm">${k + 1}. ${esc(l.n)}</td></tr><tr><td class="${hasBox ? 'b bx' : 's'}">${l.box != null ? bn(l.box) + ' ' + esc(l.bxu) : ''}${+l.dis ? `<div class="s" style="font-weight:400">after disc ${f2(l.dis)}/${esc(l.u)}</div>` : ''}</td><td class="n b">${qn(l.base)} ${esc(l.bu)}</td><td class="n">${f2(rate(l))}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
 </tbody></table>
 <hr class="solid">
 <div class="row"><span>Items / Qty</span><span>${i.lines.length} / ${qn(qty)}</span></div>
+${hasBox ? `<div class="row b"><span>Total boxes to load</span><span>${bn(boxes)}</span></div>` : ''}
 <div class="row"><span>Taxable value</span><span>${f2(i.taxable)}</span></div>
 ${inter ? `<div class="row"><span>IGST</span><span>${f2(i.igst)}</span></div>` : `<div class="row"><span>CGST</span><span>${f2(i.cgst)}</span></div><div class="row"><span>SGST</span><span>${f2(i.sgst)}</span></div>`}
 <div class="row"><span>Round off</span><span>${f2(i.ro)}</span></div>
