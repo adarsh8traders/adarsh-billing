@@ -159,11 +159,11 @@ addEventListener('offline', () => { S.offline = true; drawNav() });
 setInterval(() => { if (S.me && navigator.onLine && (getOutbox().length || S.offline)) { syncNow(); if (S.offline) refresh(['master']) } }, 45000);
 
 /* ---------- navigation ---------- */
-const ICON = { deliv: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7.5 19a1.8 1.8 0 1 0 0-.1M17.5 19a1.8 1.8 0 1 0 0-.1', home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+const ICON = { daybook: 'M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5', deliv: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7.5 19a1.8 1.8 0 1 0 0-.1M17.5 19a1.8 1.8 0 1 0 0-.1', home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
 const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parties', 'Parties'], ['items', 'Items'], ['more', 'More']];
 const isDelivery = () => S.me?.role === 'delivery';
-const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
-const DELIV_OK = ['deliv', 'more'];
+const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['daybook', 'Day book'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
+const DELIV_OK = ['deliv', 'daybook', 'more'];
 const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
@@ -185,9 +185,10 @@ function render() {
   main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${whoBadge()}</div>` : '') + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase' || S.view === 'cart') updTotals();
   if (S.view === 'track') drawTrackMap().catch(() => { });
+  if (S.view === 'daybook' && isOwner() && S.db?.calc) loadDbList().catch(() => { });
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -249,6 +250,7 @@ const TICON = {
   payments: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16" cy="14.5" r="1.6"/>',
   purchases: '<path d="M3 7h12v10H3zM15 10h4l2 3v4h-6"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
   reports: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-11"/>',
+  daybook: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   deliv: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
   expenses: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 11h6M12 11c2 0 2 4 0 4h-2l3 3"/>',
   more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
@@ -264,7 +266,7 @@ function vHome() {
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)} · location recorded while logged in</span></div>
 <div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
-<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('deliv', 'Deliveries')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('deliv', 'Deliveries')}${tile('daybook', 'Day book')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
 ${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
   return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
@@ -608,6 +610,98 @@ async function saveDeliv() {
   const { data, error } = await sb.rpc('deliver_invoice', { p: { id: i.id, status: X.st, returned: Object.keys(X.ret).filter(k => X.ret[k]).map(Number), cash: X.st === 'undelivered' ? 0 : cash, upi: X.st === 'undelivered' ? 0 : upi, credit_by: X.cr, note: X.note, lat: fx?.lat ?? null, lng: fx?.lng ?? null } });
   if (error) { b.disabled = false; b.textContent = 'Save'; return toast('Not saved: ' + errMsg(error)) }
   toast(`${i.no} — ${DST[data.dstatus][0]}${got ? ' · ' + money(got) + ' collected' : ''}`); closeDlgQuiet(); S.dv.rows = null; S.lastMaster = 0; refresh(['master', 'day', 'today', 'pay']).catch(() => { }); render();
+}
+
+/* ---------- day book ---------- */
+const DENOMS = [500, 200, 100, 50, 20, 10, 5, 2, 1];
+const expCat = r => /diesel|petrol|fuel/i.test(r) ? 'Fuel' : /lunch|tea|food|snack|water/i.test(r) ? 'Tea & food' : /hamali|load|unload/i.test(r) ? 'Loading / hamali' : /repair|puncture|tyre|vehicle/i.test(r) ? 'Vehicle repair' : 'Other';
+async function loadDaybook() {
+  const B = S.db ??= { d: today() }; const drivers = Object.values(S.staff || {}).filter(x => x.active && x.role === 'delivery');
+  if (isDelivery()) B.drv = S.me.id; else if (!B.drv) B.drv = drivers[0]?.id || S.me.id;
+  const [a, b] = dayRange(B.d);
+  const [inv, pay, saved] = await Promise.all([
+    sb.from('invoices').select('*').eq('d_by', B.drv).gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).order('id'),
+    sb.from('payments').select('*').eq('created_by', B.drv).eq('date', B.d).eq('kind', 'in'),
+    sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).maybeSingle()]);
+  if (inv.error) throw inv.error; if (pay.error) throw pay.error;
+  const bills = (inv.data || []).map(mInv), ids = new Set(bills.map(i => String(i.id))), P = pay.data || [];
+  const onBill = P.filter(x => ids.has(String(x.invoice_id))), old = P.filter(x => !ids.has(String(x.invoice_id)));
+  const sum = (arr, m) => r2(arr.filter(x => !m || (m === 'UPI' ? /upi/i.test(x.mode) : !/upi/i.test(x.mode))).reduce((t, x) => t + +x.amount, 0));
+  const sale = r2(bills.reduce((t, i) => t + i.total, 0));
+  const credits = bills.filter(i => i.total - i.rcv > 0.5).map(i => ({ no: i.no, shop: i.cn, amt: r2(i.total - i.rcv), by: i.dCr || '' }));
+  const credit = r2(credits.reduce((t, c) => t + c.amt, 0));
+  const prepaid = r2(sale - credit - sum(onBill));
+  const routes = [...new Set(bills.map(i => S.cust[i.cid]?.r).filter(Boolean))], vehs = [...new Set(bills.map(i => i.veh).filter(Boolean))];
+  const masters = [...new Set(bills.map(i => staffName(i.by)).filter(Boolean))];
+  const sv = saved.data;
+  B.calc = { bills, sale, credit, credits, prepaid, collection: sum(old), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
+  B.form = sv ? { route: sv.route || '', vehicle: sv.vehicle || '', master: sv.route_master || '', exps: sv.expenses || [], den: sv.denoms || {}, note: sv.note || '' } : { route: routes.join(', '), vehicle: vehs.join(', '), master: masters.join(', '), exps: [], den: {}, note: '' };
+  B.saved = sv || null;
+}
+function dbTotals() {
+  const B = S.db, C = B.calc, F = B.form;
+  const expense = r2(F.exps.reduce((t, e) => t + (+e.amt || 0), 0));
+  const expected = r2(C.cashIn - expense);
+  const counted = DENOMS.reduce((t, d) => t + d * (+F.den[d] || 0), 0);
+  return { expense, expected, counted, diff: r2(counted - expected) };
+}
+function vDaybook() {
+  const B = S.db ??= { d: today() };
+  if (!B.calc) { loadDaybook().then(() => S.view === 'daybook' && render(), e => toast('Could not load: ' + errMsg(e))); return '<h1>Day book</h1><p class="empty">Loading…</p>' }
+  const C = B.calc, F = B.form, T = dbTotals(), drivers = Object.values(S.staff || {}).filter(x => x.active && x.role === 'delivery');
+  const lock = B.saved?.status === 'verified' && !isOwner();
+  const row = (l, v, cls = '') => `<div class="dbr ${cls}"><span>${l}</span><b>${v}</b></div>`;
+  return `<h1>Day book</h1><p class="sub">Filled in from today's deliveries. Check the cash, enter expenses and the note count, then submit.${B.saved ? ` · <b>${B.saved.status === 'verified' ? 'Verified' : 'Submitted'}</b>` : ''}</p>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${isDelivery() ? '' : `<select id="dbdrv" style="max-width:240px">${(drivers.length ? drivers : [S.me]).map(x => `<option value="${esc(x.id)}"${B.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}</div>
+<div class="sheet dbsheet"><div class="dbhead"><b>${esc(S.co.name)}</b><span>DAY BOOK · ${dmy(B.d)}</span></div>
+<div class="grid2"><label class="f">Driver<input value="${esc(staffName(B.drv) || '')}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
+<label class="f">Route<input id="dbr" data-dbf="route" value="${esc(F.route)}" ${lock ? 'disabled' : ''}></label><label class="f">Vehicle<input id="dbv" data-dbf="vehicle" value="${esc(F.vehicle)}" ${lock ? 'disabled' : ''} placeholder="KA29 C 4252"></label></div>
+<div class="dbrows">${row(`Sale · ${C.bills.length} bills${C.returned ? ` (${C.returned} part delivered)` : ''}`, money(C.sale))}
+${C.prepaid > 0.5 ? row('Already paid at billing', '− ' + money(C.prepaid), 'mut') : ''}
+${row('Credit', '− ' + money(C.credit))}${C.credits.map(c => `<div class="dbr sub"><span>${esc(c.shop)} · ${esc(c.no)}${c.by ? ' · approved ' + esc(c.by) : ''}</span><span>${money(c.amt)}</span></div>`).join('')}
+${row('Collection (old dues)', '+ ' + money(C.collection))}
+${row('PhonePe / UPI', '− ' + money(C.upi))}
+${row('Expense', '− ' + money(T.expense))}
+<div id="dbexps">${F.exps.map((e, k) => `<div class="dbexp"><input data-dbe="${k}" data-k="why" value="${esc(e.why || '')}" placeholder="Lunch, diesel…" ${lock ? 'disabled' : ''}><input data-dbe="${k}" data-k="amt" value="${esc(e.amt || '')}" inputmode="decimal" placeholder="₹" ${lock ? 'disabled' : ''}>${lock ? '' : `<button class="x" data-act="dbexdel" data-i="${k}" aria-label="Remove">×</button>`}</div>`).join('')}</div>
+${lock || B.saved ? '' : '<button class="btn sm" data-act="dbexadd" style="margin:4px 0 8px">+ Add expense</button>'}
+${row('Cash to hand over', money(T.expected), 'big')}</div></div>
+<div class="sheet dbsheet"><h2>Denomination</h2><div class="dbden">${DENOMS.map(d => `<span class="dl">${d} ×</span><input id="dn${d}" data-den="${d}" value="${esc(F.den[d] ?? '')}" inputmode="numeric" placeholder="0" ${lock ? 'disabled' : ''}><b id="dna${d}">${(+F.den[d] || 0) ? num(d * F.den[d]) : ''}</b>`).join('')}</div>
+<div class="dbrows" id="dbtot">${dbTotRows(T)}</div>
+<label class="f" style="margin-top:10px">Note<input id="dbn" data-dbf="note" value="${esc(F.note)}" ${lock ? 'disabled' : ''}></label></div>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:30px">${lock ? '' : `<button class="btn p" data-act="dbsave" id="dbsb">${B.saved ? 'Update day book' : 'Submit day book'}</button>`}<button class="btn" data-act="dbshare">Share on WhatsApp</button>${isOwner() && B.saved && B.saved.status !== 'verified' ? '<button class="btn" data-act="dbverify">✔ Mark verified</button>' : ''}</div>
+${isOwner() ? '<div class="sheet"><h2>Recent day books</h2><div id="dblist"><p class="mut">Loading…</p></div></div>' : ''}`;
+}
+const dbTotRows = T => `<div class="dbr"><span>Cash counted</span><b>${money(T.counted)}</b></div><div class="dbr"><span>Cash to hand over</span><b>${money(T.expected)}</b></div><div class="dbr big ${Math.abs(T.diff) < 1 ? 'ok' : T.diff < 0 ? 'short' : 'excess'}"><span>${Math.abs(T.diff) < 1 ? 'Matches' : T.diff < 0 ? 'SHORT' : 'EXCESS'}</span><b>${Math.abs(T.diff) < 1 ? '✔' : money(Math.abs(T.diff))}</b></div>`;
+async function loadDbList() {
+  const el = $('#dblist'); if (!el) return;
+  const { data } = await sb.from('daybooks').select('id,date,driver_id,route,sale,cash_expected,cash_counted,diff,status').order('date', { ascending: false }).limit(30);
+  el.innerHTML = (data || []).length ? table(['Date', 'Driver', 'Route', 'Sale', 'Cash', 'Short/excess', 'Status'], data.map(x => [dmy(x.date), staffName(x.driver_id) || '', x.route || '', money(x.sale), money(x.cash_counted), Math.abs(x.diff) < 1 ? '—' : (x.diff < 0 ? 'Short ' : 'Excess ') + money(Math.abs(x.diff)), x.status === 'verified' ? 'Verified' : 'Submitted']), [3, 4, 5]) : '<p class="empty">No day books yet.</p>';
+}
+function dbText() {
+  const B = S.db, C = B.calc, F = B.form, T = dbTotals();
+  const L = [`*${S.co.name} — DAY BOOK*`, `Date: ${dmy(B.d)}`, `Driver: ${staffName(B.drv) || ''}`, `Route master: ${F.master}`, `Route: ${F.route}`, `Vehicle: ${F.vehicle}`, '',
+    `Sale (${C.bills.length} bills): ₹${num(C.sale)}`, ...(C.prepaid > 0.5 ? [`Paid at billing: ₹${num(C.prepaid)}`] : []), `Credit: ₹${num(C.credit)}`, ...C.credits.map(c => `  • ${c.shop} ${c.no} ₹${num(c.amt)}${c.by ? ' (ok ' + c.by + ')' : ''}`),
+    `Collection: ₹${num(C.collection)}`, `PhonePe/UPI: ₹${num(C.upi)}`, `Expense: ₹${num(T.expense)}`, ...F.exps.filter(e => +e.amt).map(e => `  • ${e.why || 'Expense'} ₹${num(e.amt)}`), '',
+    '*Denomination*', ...DENOMS.filter(d => +F.den[d]).map(d => `${d} × ${F.den[d]} = ${num(d * F.den[d])}`), `Cash: ₹${num(T.counted)}`, `PhonePe: ₹${num(C.upi)}`, `*Total: ₹${num(r2(T.counted + C.upi))}*`, '',
+    Math.abs(T.diff) < 1 ? 'Cash matches ✔' : `*${T.diff < 0 ? 'SHORT' : 'EXCESS'}: ₹${num(Math.abs(T.diff))}*`, ...(F.note ? ['Note: ' + F.note] : [])];
+  return L.join('\n');
+}
+async function saveDaybook() {
+  const B = S.db, C = B.calc, F = B.form, T = dbTotals();
+  if (!T.counted && T.expected > 0) return toast('Enter the note count first');
+  if (!navigator.onLine) return toast('Needs internet to submit');
+  const b = $('#dbsb'); b.disabled = true; b.textContent = 'Saving…';
+  const rec = { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
+  const first = !B.saved;
+  const { data, error } = first ? await sb.from('daybooks').insert(rec).select().single() : await sb.from('daybooks').update(rec).eq('id', B.saved.id).select().single();
+  if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
+  if (first && rec.expenses.length) await sb.from('expenses').insert(rec.expenses.map(e => ({ date: B.d, category: expCat(e.why || ''), amount: r2(+e.amt), mode: 'Cash', note: `${e.why || 'Expense'} · day book ${staffName(B.drv) || ''}`, client_ref: uuid() })));
+  B.saved = data; toast(Math.abs(T.diff) < 1 ? 'Day book submitted — cash matches' : `Day book submitted — ${T.diff < 0 ? 'short' : 'excess'} ${money(Math.abs(T.diff))}`); render();
+}
+async function shareDaybook() {
+  const txt = dbText();
+  if (NATIVE) { try { await Share.share({ text: txt, dialogTitle: 'Share day book' }); return } catch { } }
+  window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener');
 }
 
 /* ---------- invoice view / pdf ---------- */
@@ -1091,8 +1185,9 @@ async function doMerge() {
 
 /* ---------- more, company, staff ---------- */
 function vMore() {
-  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>`;
+  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
+<button class="card" data-go="daybook"><b>Day book</b><span>End-of-day sheet per delivery person: sale, credit, UPI, expenses, cash count</span></button>
 <button class="card" data-go="deliv"><b>Deliveries</b><span>Delivered, part delivered, came back; cash/UPI/credit collected</span></button>
 <button class="card" data-go="payments"><b>Payments</b><span>Money received from shops and paid to suppliers</span></button>
 <button class="card" data-go="purchases"><b>Purchases</b><span>Supplier bills — adds stock</span></button>
@@ -1126,8 +1221,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', deliv: 'Deliveries', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, deliv: vDeliv, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -1157,6 +1252,11 @@ document.addEventListener('click', async e => {
     case 'dvst': S.dx.st = ds.k; if (ds.k !== 'partial') S.dx.ret = {}; drawDeliv(); return;
     case 'dvcr': S.dx.cr = ds.k; drawDeliv(); return;
     case 'dvsave': return saveDeliv();
+    case 'dbexadd': S.db.form.exps.push({ why: '', amt: '' }); render(); return;
+    case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
+    case 'dbsave': return saveDaybook();
+    case 'dbshare': return shareDaybook();
+    case 'dbverify': { const { error } = await sb.from('daybooks').update({ status: 'verified', verified_by: S.me.id, verified_at: new Date().toISOString() }).eq('id', S.db.saved.id); if (error) return toast('Not saved: ' + errMsg(error)); S.db.saved.status = 'verified'; toast('Verified'); render(); return }
     case 'trkload': S.trk.sum = null; render(); return;
     case 'trksel': S.trk.sid = ds.id; S.trk.sum = null; render(); return;
     case 'ualtadd': { const box = $('#ualt'); box.insertAdjacentHTML('beforeend', altRow({ u: 'CASE' })); return }
@@ -1227,6 +1327,9 @@ document.addEventListener('input', e => {
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.li != null && ds.lf === 'u') return;
+  if (ds.dbf && S.db) { S.db.form[ds.dbf] = t.value; return }
+  if (ds.dbe != null && S.db) { S.db.form.exps[+ds.dbe][ds.k] = t.value; if (ds.k === 'amt') { clearTimeout(S._dbT); S._dbT = setTimeout(render, 700) } return }
+  if (ds.den && S.db) { S.db.form.den[ds.den] = t.value; const a = document.getElementById('dna' + ds.den); if (a) a.textContent = (+t.value || 0) ? num(ds.den * t.value) : ''; const tt = $('#dbtot'); if (tt) tt.innerHTML = dbTotRows(dbTotals()); return }
   if (ds.dx && S.dx) { S.dx[ds.dx] = t.value; if (ds.dx !== 'note') { const pay = delivPayable(), got = r2((+S.dx.cash || 0) + (+S.dx.upi || 0)), cr = r2(pay - got), h = $('#dhint'); if (h) h.innerHTML = got > pay + 0.5 ? `<span class="due">Collected ${money(got)} is more than payable ${money(pay)}</span>` : cr > 0.5 ? `<span class="due">${money(cr)} on credit</span>` : '<b>Fully paid</b>'; const w = $('#dcrw'); if (w) w.hidden = !(cr > 0.5) } return }
   if (t.id === 'dvq') { S.dv.q = t.value; clearTimeout(S._dvT); S._dvT = setTimeout(() => { render() }, 250); return }
   if (ds.cntid) { const id = ds.cntid, it = S.items[id]; S.cnt.vals[id] = t.value; lsSet('cnt', S.cnt); const el = document.getElementById('cd_' + id); if (el && it) { const d = t.value === '' ? null : r2(+t.value - it.st); el.className = d ? (d < 0 ? 'due' : 'neg') : 'mut'; el.textContent = d === null ? '' : d === 0 ? 'Matches' : (d > 0 ? '+' : '') + num(d) + ' ' + it.u } clearTimeout(S._cnT); S._cnT = setTimeout(() => { const a = document.activeElement?.id; render(); if (a) document.getElementById(a)?.focus() }, 900); return }
@@ -1248,6 +1351,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
   else if (t.dataset.dret != null && S.dx) { S.dx.ret[t.dataset.dret] = t.checked; drawDeliv() }
+  else if (t.id === 'dbd' && t.value) { S.db.d = t.value; S.db.calc = null; render() }
+  else if (t.id === 'dbdrv') { S.db.drv = t.value; S.db.calc = null; render() }
   else if (t.id === 'dvd' && t.value) { S.dv.d = t.value; S.dv.rows = null; render() }
   else if (t.id === 'dvr') { S.dv.route = t.value; render() }
   else if (t.id === 'trkd' && t.value) { S.trk.d = t.value; S.trk.sum = null; render() }

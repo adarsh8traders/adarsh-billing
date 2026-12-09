@@ -276,3 +276,13 @@ body{padding-top:env(safe-area-inset-top)}
 .dline .t{flex:1;display:grid}.dline small{color:var(--mut)}.dline input{width:24px;height:24px;min-height:24px}
 .dline.ret{opacity:.55;text-decoration:line-through}
 .dpay{margin-top:12px;padding:12px;border-radius:14px;background:var(--rule)}.dpay .big{font-size:24px}
+.dbsheet .dbhead{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px}
+.dbsheet .dbhead b{font-size:20px}.dbsheet .dbhead span{font-weight:700;letter-spacing:.04em}
+.dbrows{display:grid;margin-top:10px}
+.dbr{display:flex;justify-content:space-between;gap:10px;padding:7px 2px;border-bottom:1px dashed var(--line)}
+.dbr.sub{font-size:13px;color:var(--mut);padding:3px 2px 3px 14px;border-bottom:0}
+.dbr.big{font-size:19px;border-bottom:0;border-top:2px solid var(--ink);margin-top:4px;padding-top:10px}
+.dbr.ok b,.dbr.ok span{color:var(--grn)}.dbr.short{color:var(--red)}.dbr.excess{color:#b45309}
+.dbexp{display:grid;grid-template-columns:1fr 110px 36px;gap:6px;margin:4px 0}
+.dbden{display:grid;grid-template-columns:70px 1fr 100px;gap:6px 10px;align-items:center}
+.dbden .dl{font-weight:700;text-align:right}.dbden b{text-align:right}.dbden input{font-size:18px}
