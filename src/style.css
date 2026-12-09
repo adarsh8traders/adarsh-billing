@@ -239,6 +239,12 @@ body{padding-top:env(safe-area-inset-top)}
 .sq .usel{width:76px;margin-top:2px}
 .arow2{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .arow2 select{width:96px}.arow2 input{width:80px}
-.sinfo small small,.sinfo span small+small{display:block;color:var(--mut)}
 .plt .tot>div{padding:4px 0;border-bottom:1px dashed var(--line)}
 .cchips.reps{margin-bottom:12px}
+.sinfo small.mut{display:inline;font-size:12px}
+.useg{display:inline-flex;border:1.5px solid var(--blue);border-radius:8px;overflow:hidden;margin-top:4px;vertical-align:middle}
+.useg button{border:0;background:var(--sh);color:var(--blue);font-weight:600;font-size:13px;line-height:1;padding:7px 10px;min-height:32px;cursor:pointer}
+.useg button+button{border-left:1.5px solid var(--blue)}
+.useg button.on{background:var(--blue);color:var(--onb)}
+.sq .useg{margin-top:6px}
+.irate small+br{display:none}

@@ -328,7 +328,7 @@ function browser() {
   const inBill = c => d.lines.filter(l => (S.items[l.iid]?.cat || '') === c).length;
   return `<div class="browse"><div class="row" style="justify-content:space-between;margin:14px 0 8px"><b>Browse by category</b>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
 <div class="cchips">${cats.map(c => { const n = inBill(c); return `<button class="cchip ${c === sel ? 'on' : ''}" data-act="bcat" data-k="${esc(c)}">${esc(catLabel(c))}${n ? `<span class="cnt">${n}</span>` : ''}</button>` }).join('')}</div>
-<div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${num(i.st)} ${esc(i.u)} · ${money(pur ? i.pp : i.sp)}</small></div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
+<div class="blist">${items.map(i => { const l = d.lines.find(x => x.iid === i.id); const q = l ? l.q : ''; return `<div class="brow ${q ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><small class="${i.st <= 0 ? 'due' : 'mut'}">Stock ${stockTxt(i)} · ${unitsOf(i).map(x => money(pur ? r2(i.pp * x.f) : x.sp) + '/' + esc(x.u)).join(' · ')}</small>${unitsOf(i).length > 1 ? '<br>' + unitSeg(i, l ? l.u : ((S.su || {})[i.id] || i.u), `data-act="sunit" data-id="${esc(i.id)}"`) : ''}</div><div class="step"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="-1" aria-label="Less">−</button><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(q)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}"><button type="button" data-act="bstep" data-id="${esc(i.id)}" data-d="1" aria-label="More">+</button></div></div>` }).join('') || '<p class="empty">No items in this category.</p>'}</div></div>`;
 }
 /* ---------- units and cost ---------- */
 const costOf = it => (it && (it.ac || it.pp)) || 0;                 // cost per base unit, excl. GST
@@ -341,7 +341,19 @@ function newLine(it, q, pur, u) {
 function setUnit(l, u, pur) { const it = S.items[l.iid]; if (!it) return; const d = unitDef(it, u); l.u = d.u; l.f = d.f; l.bu = it.u; l.r = pur ? r2(it.pp * d.f) : d.sp }
 function unitSel(l, i, extra = '') {
   const it = S.items[l.iid]; const us = it ? unitsOf(it) : []; if (us.length < 2) return esc(l.u);
+  if (!extra) return unitSeg(it, l.u, `data-act="lunit" data-i="${i}"`);
   return `<select class="usel" id="lu${i}" data-li="${i}" data-lf="u" aria-label="Unit"${extra}>${us.map(x => `<option value="${esc(x.u)}"${x.u === l.u ? ' selected' : ''}>${esc(x.u)}${x.f !== 1 ? ' (' + num(x.f) + ' ' + esc(it.u) + ')' : ''}</option>`).join('')}</select>`;
+}
+function stockTxt(it) {                                                  // "50 PKT · 8 BOX + 2 PKT"
+  const st = +it.st || 0, big = unitsOf(it).filter(x => x.f > 1).sort((a, b) => b.f - a.f)[0];
+  if (!big || st < big.f) return `${num(st)} ${esc(it.u)}`;
+  const b = Math.floor(st / big.f), rem = r2(st - b * big.f);
+  return `${num(st)} ${esc(it.u)} <small class="mut">(${num(b)} ${esc(big.u)}${rem ? ' + ' + num(rem) : ''})</small>`;
+}
+const unitRates = it => unitsOf(it).map(x => `${money(x.sp)}/${esc(x.u)}${x.f !== 1 ? ` <small class="mut">(${num(x.f)} ${esc(it.u)})</small>` : ''}`).join(' · ');
+function unitSeg(it, cur, attrs) {                                       // PKT | BOX toggle
+  const us = unitsOf(it); if (us.length < 2) return `<small>${esc(it.u)}</small>`;
+  return `<div class="useg" role="group" aria-label="Unit">${us.map(x => `<button type="button" class="${x.u === cur ? 'on' : ''}" ${attrs} data-u="${esc(x.u)}">${esc(x.u)}</button>`).join('')}</div>`;
 }
 function belowCost(l) {                                               // selling rate under cost? returns cost per chosen unit or 0
   const it = S.items[l.iid]; if (!it || !costOf(it)) return 0;
@@ -386,14 +398,14 @@ function searchItems(q) { q = q.trim().toLowerCase(); if (!q) return []; const w
 function searchParty(kind, q) { q = q.trim().toLowerCase(); if (!q) return []; const ws = q.split(/\s+/); return Object.values(kind === 'sup' ? S.sup : S.cust).filter(c => c.on !== 0 && ws.every(w => (c.n + ' ' + (c.m || '') + ' ' + (c.r || '')).toLowerCase().includes(w))).slice(0, 12) }
 function showResults(inp) {
   const kind = inp.dataset.search, box = document.getElementById(inp.id + 'r'); if (!box) return;
-  if (kind === 'item') { const pur = S.view === 'purchase'; box.innerHTML = searchItems(inp.value).map((i, k) => `<button class="${k ? '' : 'hl'}" data-act="additem" data-id="${esc(i.id)}"><span><b style="font-weight:500">${esc(i.n)}</b><br><small>${esc(i.cat || '')} · stock ${num(i.st)} ${esc(i.u)}</small></span><span class="amt">${money(pur ? i.pp : i.sp)}</span></button>`).join('') || (inp.value.trim() ? '<button disabled><small>No matching item</small></button>' : '') }
+  if (kind === 'item') { const pur = S.view === 'purchase'; box.innerHTML = searchItems(inp.value).flatMap(i => unitsOf(i).map(x => [i, x])).map(([i, x], k) => `<button class="${k ? '' : 'hl'}" data-act="additem" data-id="${esc(i.id)}" data-u="${esc(x.u)}"><span><b style="font-weight:500">${esc(i.n)}</b>${x.f !== 1 ? ` <span class="tag">${esc(x.u)} = ${num(x.f)} ${esc(i.u)}</span>` : unitsOf(i).length > 1 ? ` <span class="tag">${esc(x.u)}</span>` : ''}<br><small>${esc(i.cat || '')} · stock ${stockTxt(i)}</small></span><span class="amt">${money(pur ? r2(i.pp * x.f) : x.sp)}<small class="mut">/${esc(x.u)}</small></span></button>`).join('') || (inp.value.trim() ? '<button disabled><small>No matching item</small></button>' : '') }
   else { const k = kind.endsWith('sup') ? 'sup' : 'cust'; box.innerHTML = searchParty(k, inp.value).map((c, j) => `<button class="${j ? '' : 'hl'}" data-act="pick" data-kind="${k}" data-id="${esc(c.id)}"><span><b style="font-weight:500">${esc(c.n)}</b><br><small>${esc([c.r, c.m].filter(Boolean).join(' · '))}</small></span><span class="amt ${c.bal > 0 ? 'due' : ''}">${rup(c.bal || 0)}</span></button>`).join('') || (inp.value.trim() ? '<button disabled><small>No match</small></button>' : '') }
 }
-function addItem(id) {
-  const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft();
-  const ex = d.lines.findIndex(l => l.iid === id);
+function addItem(id, u) {
+  const it = S.items[id]; if (!it) return; const pur = S.view === 'purchase'; const d = curDraft(); u = u || it.u;
+  const ex = d.lines.findIndex(l => l.iid === id && (l.u || it.u) === u);
   if (ex >= 0) d.lines[ex].q = (+d.lines[ex].q || 0) + 1;
-  else { if (!pur && !canSell(it)) return; d.lines.push(newLine(it, 1, pur)) }
+  else { if (!pur && !canSell(it)) return; d.lines.push(newLine(it, 1, pur, u)) }
   render(); const i = ex >= 0 ? ex : d.lines.length - 1; const q = document.getElementById('lq' + i); if (q) { q.focus(); q.select() }
 }
 async function saveBill() {
@@ -467,7 +479,7 @@ function vSale() {
   return `<p class="psub">${S.editInv ? 'Editing bill · ' : ''}${esc(c.n)}</p>
 <div class="tool"><input id="sq2" class="grow" placeholder="Search product" value="${esc(S.q.sale || '')}" data-q="sale"></div>
 <div class="cchips"><button class="cchip ${!sc ? 'on' : ''}" data-act="scat" data-k="">All</button>${cats.map(x => `<button class="cchip ${sc === (x || '__other') ? 'on' : ''}" data-act="scat" data-k="${esc(x || '__other')}">${esc(catLabel(x))}</button>`).join('')}</div>
-<div class="ilist sale">${rows.slice(0, 200).map(i => { const l = d.lines.find(x => x.iid === i.id); const qv = l ? l.q : ''; return `<div class="srow ${qv ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><div class="sinfo">${i.mrp ? `<span><small>MRP</small>${money(i.mrp)}</span>` : ''}<span><small>Rate</small>${money(i.sp)}${unitsOf(i).length > 1 ? `<small>${unitsOf(i).slice(1).map(x => esc(x.u) + ' ' + money(x.sp)).join(' · ')}</small>` : ''}</span><span><small>Stock</small>${i.st <= 0 ? '<span class="sout">Stock out</span>' : `${num(i.st)} ${esc(i.u)}`}</span></div></div><div class="sq"><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(qv)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}">${(() => { const us = unitsOf(i); const cu = l ? l.u : ((S.su || {})[i.id] || i.u); return us.length > 1 ? `<select class="usel" id="su_${esc(i.id)}" data-suid="${esc(i.id)}" aria-label="Unit">${us.map(x => `<option value="${esc(x.u)}"${x.u === cu ? ' selected' : ''}>${esc(x.u)}</option>`).join('')}</select>` : `<small>${esc(i.u)}</small>` })()}</div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
+<div class="ilist sale">${rows.slice(0, 200).map(i => { const l = d.lines.find(x => x.iid === i.id); const qv = l ? l.q : ''; return `<div class="srow ${qv ? 'has' : ''}">${thumb(i)}<div class="t"><b>${esc(i.n)}</b><div class="sinfo">${i.mrp ? `<span><small>MRP</small>${money(i.mrp)}</span>` : ''}<span><small>Rate</small>${unitsOf(i).map(x => `${money(x.sp)}<small class="mut">/${esc(x.u)}</small>`).join('<br>')}</span><span><small>Stock</small>${i.st <= 0 ? '<span class="sout">Stock out</span>' : stockTxt(i)}</span></div></div><div class="sq"><input id="bq_${esc(i.id)}" data-bqid="${esc(i.id)}" value="${esc(qv)}" inputmode="decimal" placeholder="0" aria-label="Quantity of ${esc(i.n)}">${unitSeg(i, l ? l.u : ((S.su || {})[i.id] || i.u), `data-act="sunit" data-id="${esc(i.id)}"`)}</div></div>` }).join('') || '<p class="empty">No match.</p>'}</div>
 ${rows.length > 200 ? '<p class="mut">Showing 200. Search or pick a category.</p>' : ''}
 <div class="cartbar"><button class="btn p wide" data-go="cart"><span>${k.n} Items | ${num(k.q)} Qty</span><span>View cart 🛒</span></button></div>`;
 }
@@ -667,7 +679,7 @@ function editParty(kind, id) {
 
 /* ---------- items ---------- */
 const thumb = i => i.img ? `<img class="thumb" src="${esc(i.img)}" alt="" loading="lazy">` : `<span class="thumb ph" aria-hidden="true">${esc((i.n || '?').trim()[0] || '?')}</span>`;
-const stockTag = i => i.st <= 0 ? '<span class="sout">Stock out</span>' : `<span class="sin">Stock <b>${num(i.st)} ${esc(i.u)}</b></span>`;
+const stockTag = i => i.st <= 0 ? '<span class="sout">Stock out</span>' : `<span class="sin">Stock <b>${stockTxt(i)}</b></span>`;
 function vItems() {
   const q = (S.q.items || '').toLowerCase().trim(), cats = catNames();
   const rows = Object.values(S.items).filter(i => (S.showOff || i.on !== 0) && (!S.icat || (i.cat || '') === (S.icat === '__other' ? '' : S.icat)) && (!q || q.split(/\s+/).every(w => (i.n + ' ' + (i.cat || '') + ' ' + (i.hsn || '')).toLowerCase().includes(w)))).sort(itemCmp);
@@ -676,7 +688,7 @@ function vItems() {
 <div class="tool"><input id="itq" class="grow" placeholder="Search product" value="${esc(S.q.items || '')}" data-q="items"><button class="ibtn solid" data-act="edititem" aria-label="New item"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
 <div class="cchips"><button class="cchip ${!S.icat ? 'on' : ''}" data-act="icat" data-k="">All</button>${cats.map(c => `<button class="cchip ${S.icat === (c || '__other') ? 'on' : ''}" data-act="icat" data-k="${esc(c || '__other')}">${esc(catLabel(c))}</button>`).join('')}</div>
 <div class="filt"><span class="mut">${rows.length} items · stock value ${rup(val)}</span><span class="grow"></span><label class="row mut" style="gap:6px"><input type="checkbox" id="ioff" ${S.showOff ? 'checked' : ''} style="width:20px;min-height:20px"> Show inactive</label>${isOwner() ? '<button class="btn sm" data-act="arrange">Arrange order</button>' : ''}</div>
-<div class="ilist">${rows.slice(0, 250).map(i => `<button class="irow" data-act="edititem" data-id="${esc(i.id)}">${thumb(i)}<span class="t"><b>${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}${stockTag(i)}</span><span class="irate">${money(i.sp)}<small>${esc(i.u)}</small></span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 250 ? `<p class="mut">Showing 250 of ${rows.length}. Search or pick a category.</p>` : ''}`
+<div class="ilist">${rows.slice(0, 250).map(i => `<button class="irow" data-act="edititem" data-id="${esc(i.id)}">${thumb(i)}<span class="t"><b>${esc(i.n)}</b>${i.on === 0 ? '<span class="tag x">Inactive</span>' : ''}${stockTag(i)}</span><span class="irate">${unitsOf(i).map(x => `${money(x.sp)}<small>${esc(x.u)}</small>`).join('')}</span></button>`).join('') || '<p class="empty">No match.</p>'}</div>${rows.length > 250 ? `<p class="mut">Showing 250 of ${rows.length}. Search or pick a category.</p>` : ''}`
 }
 const altRow = x => `<div class="arow2"><select data-au="u">${UNITS.map(u => `<option${String(x.u || '').toUpperCase() === u ? ' selected' : ''}>${u}</option>`).join('')}</select><span>=</span><input data-au="f" inputmode="decimal" placeholder="24" value="${esc(x.f || '')}" aria-label="How many base units"><span class="mut">base units, rate ₹</span><input data-au="sp" inputmode="decimal" placeholder="auto" value="${esc(x.sp || '')}" aria-label="Selling rate for this unit"><button type="button" class="x" data-act="ualtdel" aria-label="Remove unit">×</button></div>`;
 const UNITS = ['PCS', 'PKT', 'BOX', 'CASE', 'OUTER', 'JAR', 'BAG', 'SHEET', 'GATTU', 'KG', 'LTR', 'DOZ'];
@@ -986,7 +998,9 @@ document.addEventListener('click', async e => {
     case 'logout': { const n = getOutbox().length; if (n && !await ask(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not synced yet. They stay saved on this phone and will sync the next time you log in here. Log out anyway?`, 'Log out')) return; S.loggedOut = true; closeDlgQuiet(); await sb.auth.signOut(); S.session = null; S.me = null; S.loaded = false; render(); return }
     case 'syncnow': if (!navigator.onLine) return toast('No internet connection — entries will sync when you are back online'); await syncNow(); if (!getOutbox().length) toast('Everything is synced'); return;
     case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
-    case 'additem': return addItem(ds.id);
+    case 'additem': return addItem(ds.id, ds.u);
+    case 'lunit': { const d = curDraft(); const l = d.lines[+ds.i]; if (l) { setUnit(l, ds.u, S.view === 'purchase'); if (!S.editInv && S.view !== 'purchase') lsSet('draft', S.draft); render() } return }
+    case 'sunit': { const id = ds.id; (S.su ??= {})[id] = ds.u; const l = curDraft().lines.find(x => x.iid === id); if (l) setUnit(l, ds.u, S.view === 'purchase'); render(); return }
     case 'back': return back();
     case 'newexp': return newExpense();
     case 'expdel': { if (!await ask('Delete this expense?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('expenses').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); await refresh(['exp']); render(); return }
