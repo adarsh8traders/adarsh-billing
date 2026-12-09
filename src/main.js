@@ -634,7 +634,8 @@ async function loadDaybook() {
   const routes = [...new Set(bills.map(i => S.cust[i.cid]?.r).filter(Boolean))], vehs = [...new Set(bills.map(i => i.veh).filter(Boolean))];
   const masters = [...new Set(bills.map(i => staffName(i.by)).filter(Boolean))];
   const sv = saved.data;
-  B.calc = { bills, sale, credit, credits, prepaid, collection: sum(old), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
+  B.calc = { bills, sale, credit, credits, prepaid, collection: sum(old), olds: old.map(x => ({ n: x.party_name, amt: +x.amount, mode: x.mode, cid: String(x.customer_id || '') })), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
+  const key = B.drv + '|' + B.d; if (B.form && B.fkey === key && !sv) { B.saved = null; return } B.fkey = key;
   B.form = sv ? { route: sv.route || '', vehicle: sv.vehicle || '', master: sv.route_master || '', exps: sv.expenses || [], den: sv.denoms || {}, note: sv.note || '' } : { route: routes.join(', '), vehicle: vehs.join(', '), master: masters.join(', '), exps: [], den: {}, note: '' };
   B.saved = sv || null;
 }
@@ -659,7 +660,8 @@ function vDaybook() {
 <div class="dbrows">${row(`Sale · ${C.bills.length} bills${C.returned ? ` (${C.returned} part delivered)` : ''}`, money(C.sale))}
 ${C.prepaid > 0.5 ? row('Already paid at billing', '− ' + money(C.prepaid), 'mut') : ''}
 ${row('Credit', '− ' + money(C.credit))}${C.credits.map(c => `<div class="dbr sub"><span>${esc(c.shop)} · ${esc(c.no)}${c.by ? ' · approved ' + esc(c.by) : ''}</span><span>${money(c.amt)}</span></div>`).join('')}
-${row('Collection (old dues)', '+ ' + money(C.collection))}
+${row('Collection (old dues)', '+ ' + money(C.collection))}${C.olds.map(o => `<div class="dbr sub"><span>${esc(o.n)} · ${esc(o.mode)}${S.cust[o.cid] ? ' · balance now ' + money(S.cust[o.cid].bal) : ''}</span><span>${money(o.amt)}</span></div>`).join('')}
+${lock ? '' : '<button class="btn sm" data-act="dbold" style="margin:4px 0 8px">+ Old due collected</button>'}
 ${row('PhonePe / UPI', '− ' + money(C.upi))}
 ${row('Expense', '− ' + money(T.expense))}
 <div id="dbexps">${F.exps.map((e, k) => `<div class="dbexp"><input data-dbe="${k}" data-k="why" value="${esc(e.why || '')}" placeholder="Lunch, diesel…" ${lock ? 'disabled' : ''}><input data-dbe="${k}" data-k="amt" value="${esc(e.amt || '')}" inputmode="decimal" placeholder="₹" ${lock ? 'disabled' : ''}>${lock ? '' : `<button class="x" data-act="dbexdel" data-i="${k}" aria-label="Remove">×</button>`}</div>`).join('')}</div>
@@ -697,6 +699,29 @@ async function saveDaybook() {
   if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
   if (first && rec.expenses.length) await sb.from('expenses').insert(rec.expenses.map(e => ({ date: B.d, category: expCat(e.why || ''), amount: r2(+e.amt), mode: 'Cash', note: `${e.why || 'Expense'} · day book ${staffName(B.drv) || ''}`, client_ref: uuid() })));
   B.saved = data; toast(Math.abs(T.diff) < 1 ? 'Day book submitted — cash matches' : `Day book submitted — ${T.diff < 0 ? 'short' : 'excess'} ${money(Math.abs(T.diff))}`); render();
+}
+function oldDueDlg() {
+  S.od = { cid: '', amt: '', mode: 'Cash' }; drawOld();
+}
+function drawOld() {
+  const O = S.od, c = S.cust[O.cid];
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Old due collected</h2><button class="btn sm" data-act="close">Close</button></div>
+${c ? `<div class="chip"><div><b>${esc(c.n)}</b><div class="mut">${esc([c.r, c.m].filter(Boolean).join(' · '))}</div><div class="mut">Balance due: <b class="${c.bal > 0 ? 'due' : ''}">${money(c.bal || 0)}</b></div></div><button class="btn sm" data-act="odunpick">Change</button></div>`
+  : `<label class="f">Party<div class="drop"><input id="odq" placeholder="Search shop name or mobile" autocomplete="off" data-search="odcust"><div class="res" id="odqr"></div></div></label>`}
+<div class="dst" style="grid-template-columns:1fr 1fr;margin-top:12px">${['Cash', 'UPI'].map(m => `<button class="${O.mode === m ? 'on delivered' : ''}" data-act="odmode" data-k="${m}">${m}</button>`).join('')}</div>
+<label class="f" style="margin-top:10px">Amount ₹<input id="odamt" data-od="amt" value="${esc(O.amt)}" inputmode="decimal" style="font-size:20px"></label>
+${c && +O.amt ? `<p class="mut" style="margin:6px 0 0">Balance after: ${money(r2((c.bal || 0) - +O.amt))}</p>` : ''}
+<button class="btn p" id="odsave" data-act="odsave" style="width:100%;margin-top:12px;min-height:50px">Save to ${c ? esc(c.n) + "'s" : 'party'} ledger</button>`;
+  dlg.hidden = false; if (!c) setTimeout(() => $('#odq')?.focus(), 50);
+}
+async function saveOld() {
+  const O = S.od, c = S.cust[O.cid], amt = r2(+O.amt || 0), B = S.db;
+  if (!c) return toast('Choose the party'); if (!(amt > 0)) return toast('Enter the amount');
+  if (!navigator.onLine) return toast('Needs internet');
+  const b = $('#odsave'); b.disabled = true;
+  const { error } = await sb.rpc('record_payment', { p: { kind: 'in', party_id: +c.id, amount: amt, mode: O.mode, ref: 'Old due · day book', date: B.d, client_ref: uuid(), by: B.drv !== S.me.id ? B.drv : '' } });
+  if (error) { b.disabled = false; return toast('Not saved: ' + errMsg(error)) }
+  toast(`${money(amt)} ${O.mode} from ${c.n} — ledger updated`); closeDlgQuiet(); B.calc = null; S.lastMaster = 0; await loadMaster(true).catch(() => { }); render();
 }
 async function shareDaybook() {
   const txt = dbText();
@@ -1256,6 +1281,10 @@ document.addEventListener('click', async e => {
     case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
     case 'dbsave': return saveDaybook();
     case 'dbshare': return shareDaybook();
+    case 'dbold': return oldDueDlg();
+    case 'odunpick': S.od.cid = ''; drawOld(); return;
+    case 'odmode': S.od.mode = ds.k; drawOld(); return;
+    case 'odsave': return saveOld();
     case 'dbverify': { const { error } = await sb.from('daybooks').update({ status: 'verified', verified_by: S.me.id, verified_at: new Date().toISOString() }).eq('id', S.db.saved.id); if (error) return toast('Not saved: ' + errMsg(error)); S.db.saved.status = 'verified'; toast('Verified'); render(); return }
     case 'trkload': S.trk.sum = null; render(); return;
     case 'trksel': S.trk.sid = ds.id; S.trk.sum = null; render(); return;
@@ -1271,6 +1300,7 @@ document.addEventListener('click', async e => {
     case 'arrcat': case 'arritem': case 'arrtop': { const A = S._arr, arr = a === 'arrcat' ? A.cats : A.items[A.sel], k = +ds.k, j = a === 'arrtop' ? 0 : k + +ds.d; if (j < 0 || j >= arr.length) return; const [x] = arr.splice(k, 1); arr.splice(j, 0, x); return drawArrange() }
     case 'arrsave': return saveArrange();
     case 'pick': {
+      if (!dlg.hidden && S.od && $('#odsave')) { S.od.cid = ds.id; drawOld(); $('#odamt')?.focus(); return }
       if (!dlg.hidden && $('#payf')) { S._payP = ds.id; $('#paypick').innerHTML = payChip(ds.kind, partyOf(ds.kind, ds.id)); $('#pamt')?.focus(); return }
       if (ds.kind === 'sup') S.pdraft.sid = ds.id; else S.draft.cid = ds.id; render(); $('#iq')?.focus(); return
     }
@@ -1327,6 +1357,7 @@ document.addEventListener('input', e => {
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.li != null && ds.lf === 'u') return;
+  if (ds.od && S.od) { S.od[ds.od] = t.value; return }
   if (ds.dbf && S.db) { S.db.form[ds.dbf] = t.value; return }
   if (ds.dbe != null && S.db) { S.db.form.exps[+ds.dbe][ds.k] = t.value; if (ds.k === 'amt') { clearTimeout(S._dbT); S._dbT = setTimeout(render, 700) } return }
   if (ds.den && S.db) { S.db.form.den[ds.den] = t.value; const a = document.getElementById('dna' + ds.den); if (a) a.textContent = (+t.value || 0) ? num(ds.den * t.value) : ''; const tt = $('#dbtot'); if (tt) tt.innerHTML = dbTotRows(dbTotals()); return }
