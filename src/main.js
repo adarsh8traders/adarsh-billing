@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { thermalHTML, printHTML } from './thermal.js';
+import { startTracking, stopTracking, lastFix, flush as flushGps } from './track.js';
 
 const SUPABASE_URL = 'https://nyuenbvsssujfyrrkdkc.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_NiU6KcLWoSEhOd6s5Bkxnw_JJeV5RwC';
@@ -133,6 +134,7 @@ async function syncNow() {
         setOutbox(getOutbox().map(x => x.ref === o.ref ? { ...x, err: rawMsg(error) } : x)); continue;
       }
       setOutbox(getOutbox().filter(x => x.ref !== o.ref)); done++;
+      if (o.type === 'bill' && data && o.p.lat != null) sb.rpc('set_bill_location', { p_id: data.id, p_lat: o.p.lat, p_lng: o.p.lng }).then(() => { }, () => { });
       if (o.type === 'bill' && data && data.no !== o.inv.no) renum.push(`${o.inv.no} → ${data.no}`);
     }
     if (done) { S.offline = false; S.lastMaster = 0; await loadMaster(true); await Promise.all([loadToday(), loadDay(), loadPays()]).catch(() => { }) }
@@ -159,7 +161,7 @@ setInterval(() => { if (S.me && navigator.onLine && (getOutbox().length || S.off
 /* ---------- navigation ---------- */
 const ICON = { home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
 const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parties', 'Parties'], ['items', 'Items'], ['more', 'More']];
-const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge'];
+const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -178,6 +180,7 @@ function render() {
   const v = VIEWS[S.view] ? S.view : 'home';
   main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${whoBadge()}</div>` : '') + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase' || S.view === 'cart') updTotals();
+  if (S.view === 'track') drawTrackMap().catch(() => { });
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
 let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
@@ -195,6 +198,7 @@ async function afterLogin() {
   if (!error && me) lsSet('lastme', me);
   if (error || !me || !me.active) { S.me = null; await sb.auth.signOut(); S.session = null; render(); const e = $('#aerr'); if (e) e.textContent = 'This account is switched off or not set up. Ask the owner.'; return }
   S.me = me; render();
+  startTracking({ uid: me.id, url: SUPABASE_URL, key: SUPABASE_KEY, device: DEV, token: async () => (await sb.auth.getSession()).data.session?.access_token, onDenied: () => toast('Location is off — allow location "all the time" for Adarsh Billing in phone settings') });
   try { await loadMaster(true); S.loaded = true; const h = location.hash.slice(1); if (VIEWS[h]) S.view = h; render(); refresh(['today', 'pay']); syncNow() } catch (e) { main.innerHTML = `<p class="sub">Could not open your books: ${esc(errMsg(e))}</p>` }
 }
 
@@ -252,7 +256,7 @@ function vHome() {
   const probs = getOutbox().filter(o => o.err).length;
   const out = Object.values(S.cust).reduce((s, c) => s + (c.bal > 0 ? c.bal : 0), 0);
   const low = Object.values(S.items).filter(i => i.on && i.st <= 0).length;
-  const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)}</span></div>
+  const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)} · location recorded while logged in</span></div>
 <div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
 <div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
@@ -419,10 +423,12 @@ async function saveBill() {
   const pay = payOf(d), tot0 = calc({ lines, pos: c.pos }).total; if (pay.rcv > tot0 + 0.5) return toast(`Cash + UPI (${money(pay.rcv)}) is more than the bill (${money(tot0)})`);
   busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Saving…';
   const p = { customer_id: +c.id, date: d.d, vehicle: d.veh || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0, u: l.u })), cash: pay.cash, upi: pay.upi, note: d.note || '', client_ref: uuid(), device_id: DEV };
+  const fx = lastFix(); if (fx) { p.lat = fx.lat; p.lng = fx.lng }
   if (S.offline || !navigator.onLine) return saveBillOffline(p, d, c, lines);
   try {
     const { data, error } = await sb.rpc('create_invoice', { p });
     if (error) { if (isRetryable(error)) return saveBillOffline(p, d, c, lines); throw error }
+    if (p.lat != null) sb.rpc('set_bill_location', { p_id: data.id, p_lat: p.lat, p_lng: p.lng }).then(() => { }, () => { });
     const inv = mInv(data); S.draft = blankBill(); lsSet('draft', null); busy = false; toast('Bill ' + inv.no + ' saved');
     S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today', 'pay']); render(); (S.flow === 'cart' ? showSaved(inv) : openInvoice(inv)); S.flow = ''; if (!NATIVE && lsGet('autoprint')) printThermal(inv);
   } catch (e) { busy = false; const bb = $('#sbb'); if (bb) { bb.disabled = false; bb.textContent = 'Save bill' } toast('Not saved: ' + errMsg(e)) }
@@ -939,6 +945,52 @@ async function saveCount() {
   S.cnt = { kind: 'count', vals: {}, note: '' }; lsSet('cnt', S.cnt); toast(`Saved — ${data.items} items, difference ${money(data.diff_value)}`); S.lastMaster = 0; await loadMaster(true); await loadCounts(); render();
 }
 
+/* ---------- staff tracking (owner) ---------- */
+const IST = d => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const ago = d => { const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min ago' : Math.floor(m / 1440) + ' days ago' };
+function dayRange(d) { return [new Date(d + 'T00:00:00+05:30').toISOString(), new Date(d + 'T23:59:59.999+05:30').toISOString()] }
+async function loadTrack() {
+  const T = S.trk ??= { d: today(), sid: '' }; const [a, b] = dayRange(T.d);
+  const [sum, live, inv] = await Promise.all([
+    sb.rpc('staff_day', { p_date: T.d }),
+    T.d === today() ? sb.from('staff_locations').select('staff_id,at,lat,lng,acc').gte('at', new Date(Date.now() - 86400000).toISOString()).order('at', { ascending: false }).limit(1000) : Promise.resolve({ data: [] }),
+    sb.from('invoices').select('id,no,c_name,total,created_by,created_at,lat,lng,cancelled').eq('date', T.d)]);
+  if (sum.error) throw sum.error;
+  T.sum = sum.data || []; T.inv = (inv.data || []).filter(i => !i.cancelled);
+  const seen = {}; T.live = (live.data || []).filter(x => !seen[x.staff_id] && (seen[x.staff_id] = 1));
+  T.pts = T.sid ? await fetchAll('staff_locations', 'at,lat,lng,acc,speed', q => q.eq('staff_id', T.sid).gte('at', a).lte('at', b).order('at')) : [];
+}
+function vTrack() {
+  if (!isOwner()) return '<h1>Staff tracking</h1><p class="sub">Only the owner can see this.</p>';
+  const T = S.trk ??= { d: today(), sid: '' };
+  if (!T.sum) { loadTrack().then(() => S.view === 'track' && render(), e => toast('Could not load: ' + errMsg(e))); return '<h1>Staff tracking</h1><p class="empty">Loading…</p>' }
+  const nm = id => staffName(id) || 'Unknown';
+  const bills = id => T.inv.filter(i => i.created_by === id);
+  const rows = T.sum.map(x => ({ ...x, n: nm(x.staff_id), b: bills(x.staff_id) }));
+  const noData = Object.values(S.staff || {}).filter(st => st.active && !rows.some(r => r.staff_id === st.id));
+  return `<h1>Staff tracking</h1><p class="sub">Location is recorded while staff are logged in to the phone app.</p>
+<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><input type="date" id="trkd" value="${esc(T.d)}" max="${today()}" style="max-width:190px"><select id="trks" style="max-width:260px"><option value="">${T.d === today() ? 'Everyone — live now' : 'Everyone'}</option>${Object.values(S.staff || {}).map(st => `<option value="${esc(st.id)}"${T.sid === st.id ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select><button class="btn sm" data-act="trkload">Refresh</button></div>
+<div class="sheet"><h2>Attendance · ${dmy(T.d)}</h2>${rows.length ? table(['Staff', 'Start', 'End', 'Hours', 'Km', 'Bills', 'On map'], rows.map(r => [r.n, IST(r.first_at), IST(r.last_at), ((new Date(r.last_at) - new Date(r.first_at)) / 3600000).toFixed(1), num(r.km), r.b.length, r.b.filter(i => i.lat != null).length]), [3, 4, 5, 6]) : '<p class="empty">No location recorded on this day.</p>'}${noData.length ? `<p class="mut">No location: ${noData.map(st => esc(st.name)).join(', ')}</p>` : ''}</div>
+${!T.sid && T.d === today() ? `<div class="sheet"><h2>Live now</h2>${T.live.length ? `<div class="plist">${T.live.map(x => `<button class="prow" data-act="trksel" data-id="${esc(x.staff_id)}"><span class="t"><b>${esc(nm(x.staff_id))}</b><small>Last seen ${ago(x.at)} · ${IST(x.at)}</small></span><span class="mut">Route ›</span></button>`).join('')}</div>` : '<p class="empty">No one has shared location today.</p>'}</div>` : ''}
+<div class="sheet"><h2>${T.sid ? esc(nm(T.sid)) + ' · route' : 'Map'}</h2><div id="tmap" class="tmap"></div><p class="mut" style="margin:6px 0 0">${T.sid ? `${T.pts.length} points · <span style="color:#2346c8">━</span> route · <span style="color:#17773a">●</span> start · <span style="color:#c62828">●</span> end · <span style="color:#d97706">●</span> bills` : 'Blue dots: last known position. Orange: bills made today. Pick a staff to see the route.'}</p></div>`;
+}
+let LMap = null;
+async function drawTrackMap() {
+  const el = document.getElementById('tmap'); if (!el || !S.trk?.sum) return;
+  const [{ default: L }] = await Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]);
+  if (LMap) { LMap.remove(); LMap = null }
+  const T = S.trk, map = LMap = L.map(el, { zoomControl: true }); const pts = [];
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  const nm = id => staffName(id) || 'Unknown';
+  if (T.sid) {
+    const ll = T.pts.map(p => [p.lat, p.lng]); if (ll.length) { L.polyline(ll, { color: '#2346c8', weight: 4, opacity: .8 }).addTo(map); pts.push(...ll);
+      L.circleMarker(ll[0], { radius: 8, color: '#17773a', fillOpacity: 1 }).bindPopup('Start ' + IST(T.pts[0].at)).addTo(map);
+      L.circleMarker(ll[ll.length - 1], { radius: 8, color: '#c62828', fillOpacity: 1 }).bindPopup('Last ' + IST(T.pts[T.pts.length - 1].at)).addTo(map) }
+  } else T.live.forEach(x => { L.circleMarker([x.lat, x.lng], { radius: 9, color: '#2346c8', fillOpacity: .9 }).bindTooltip(esc(nm(x.staff_id)) + ' · ' + ago(x.at), { permanent: true, direction: 'top' }).addTo(map); pts.push([x.lat, x.lng]) });
+  T.inv.filter(i => i.lat != null && (!T.sid || i.created_by === T.sid)).forEach(i => { L.circleMarker([i.lat, i.lng], { radius: 7, color: '#d97706', fillOpacity: .95 }).bindPopup(`<b>${esc(i.no)}</b> ${esc(i.c_name)}<br>${money(i.total)} · ${IST(i.created_at)} · ${esc(nm(i.created_by))}`).addTo(map); pts.push([i.lat, i.lng]) });
+  if (pts.length) map.fitBounds(pts, { padding: [24, 24], maxZoom: 16 }); else map.setView([16.18, 75.7], 12);
+}
+
 /* ---------- merge duplicates (owner) ---------- */
 function vMerge() {
   if (!isOwner()) return '<h1>Merge duplicates</h1><p class="sub">Only the owner can merge.</p>';
@@ -972,6 +1024,7 @@ function vMore() {
 <button class="card" data-go="reports"><b>Reports</b><span>Profit & loss, item profit, stock reconciliation, sales, GST, outstanding</span></button>
 <button class="card" data-go="expenses"><b>Expenses</b><span>Salary, rent, fuel, vehicle and other costs</span></button>
 <button class="card" data-go="stockcount"><b>Stock count</b><span>Count shelves, fix stock, record opening stock</span></button>
+${isOwner() ? '<button class="card" data-go="track"><b>Staff tracking</b><span>Attendance, live location, route map and where bills were made</span></button>' : ''}
 ${isOwner() ? '<button class="card" data-go="merge"><b>Merge duplicates</b><span>Join repeated items, shops or suppliers into one</span></button>' : ''}
 ${isOwner() ? `<button class="card" data-go="company"><b>Business details</b><span>Name, GSTIN, bill numbering, bank, paper size</span></button><button class="card" data-go="staff"><b>Staff logins</b><span>Add counter staff and salesmen, reset passwords</span></button>` : ''}
 <button class="card" data-act="logout"><b>Log out</b><span>Sign out of this phone</span></button></div>`
@@ -998,8 +1051,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -1008,7 +1061,7 @@ document.addEventListener('click', async e => {
   if (b.tagName === 'A') e.preventDefault();
   switch (a) {
     case 'authv': S.authView = ds.k; render(); return;
-    case 'logout': { const n = getOutbox().length; if (n && !await ask(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not synced yet. They stay saved on this phone and will sync the next time you log in here. Log out anyway?`, 'Log out')) return; S.loggedOut = true; closeDlgQuiet(); await sb.auth.signOut(); S.session = null; S.me = null; S.loaded = false; render(); return }
+    case 'logout': { const n = getOutbox().length; if (n && !await ask(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not synced yet. They stay saved on this phone and will sync the next time you log in here. Log out anyway?`, 'Log out')) return; S.loggedOut = true; closeDlgQuiet(); await stopTracking(); await sb.auth.signOut(); S.session = null; S.me = null; S.loaded = false; render(); return }
     case 'syncnow': if (!navigator.onLine) return toast('No internet connection — entries will sync when you are back online'); await syncNow(); if (!getOutbox().length) toast('Everything is synced'); return;
     case 'discard': { if (!await ask('Discard this offline entry? It will not be saved to the server.', 'Discard')) return; discardPending(ds.ref); closeDlgQuiet(); render(); toast('Discarded'); return }
     case 'additem': return addItem(ds.id, ds.u);
@@ -1024,6 +1077,8 @@ document.addEventListener('click', async e => {
     case 'mgkind': S.mg = { kind: ds.k, keep: '', rem: {}, q: '' }; render(); return;
     case 'mgkeep': S.mg.keep = ds.id; S.mg.rem = {}; render(); return;
     case 'mgdo': return doMerge();
+    case 'trkload': S.trk.sum = null; render(); return;
+    case 'trksel': S.trk.sid = ds.id; S.trk.sum = null; render(); return;
     case 'ualtadd': { const box = $('#ualt'); box.insertAdjacentHTML('beforeend', altRow({ u: 'CASE' })); return }
     case 'ualtdel': b.closest('.arow2')?.remove(); return;
     case 'pfilt': S.pf = ds.k; render(); return;
@@ -1110,6 +1165,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'rfrom') S.rep.from = t.value; else if (t.id === 'rto') S.rep.to = t.value;
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
+  else if (t.id === 'trkd' && t.value) { S.trk.d = t.value; S.trk.sum = null; render() }
+  else if (t.id === 'trks') { S.trk.sid = t.value; S.trk.sum = null; render() }
   else if (t.id === 'expm' && t.value) { S.expM = t.value; S.exps = null; render(); refresh(['exp']) }
   else if (t.dataset.mgrem) { S.mg.rem[t.dataset.mgrem] = t.checked; render() }
   else if (t.dataset.lf === 'u' && t.dataset.li != null) { const d = curDraft(); const l = d.lines[+t.dataset.li]; if (l) { setUnit(l, t.value, S.view === 'purchase'); if (!S.editInv && S.view !== 'purchase') lsSet('draft', S.draft); render() } }

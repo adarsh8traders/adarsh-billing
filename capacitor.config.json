@@ -1,1 +1,9 @@
-{ "appId": "com.adarshtraders.billing", "appName": "Adarsh Billing", "webDir": "dist", "android": { "allowMixedContent": false } }
+{
+ "appId": "com.adarshtraders.billing",
+ "appName": "Adarsh Billing",
+ "webDir": "dist",
+ "android": {
+  "allowMixedContent": false,
+  "useLegacyBridge": true
+ }
+}
