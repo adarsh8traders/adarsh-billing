@@ -60,7 +60,7 @@ ${hasBox ? `<div class="row b"><span>Total boxes to load</span><span>${bn(boxes)
 ${inter ? `<div class="row"><span>IGST</span><span>${f2(i.igst)}</span></div>` : `<div class="row"><span>CGST</span><span>${f2(i.cgst)}</span></div><div class="row"><span>SGST</span><span>${f2(i.sgst)}</span></div>`}
 <div class="row"><span>Round off</span><span>${f2(i.ro)}</span></div>
 <div class="box"><div class="row tot"><span>Amount payable</span><span>₹ ${f2(i.total)}</span></div></div>
-${+i.rcv ? `<div class="row"><span>Received (${esc(i.mode)})</span><span>${f2(i.rcv)}</span></div><div class="row"><span>Balance on this bill</span><span>${f2(i.total - i.rcv)}</span></div>` : ''}
+${(() => { const c = +i.cash || 0, u = +i.upi || 0, rc = +i.rcv || 0; if (!rc) return '<div class="row b"><span>Payment</span><span>CREDIT</span></div>'; const rows = c || u ? [c ? ['Cash', c] : null, u ? ['UPI', u] : null].filter(Boolean) : [[i.mode, rc]]; return rows.map(([m, v]) => `<div class="row"><span>Received (${esc(m)})</span><span>${f2(v)}</span></div>`).join('') + (i.total - rc > 0.5 ? `<div class="row b"><span>Credit</span><span>${f2(i.total - rc)}</span></div>` : '') })()}
 <div class="s">Rupees ${esc(x.words || '')} only</div>
 ${bank.length ? `<hr><div class="s b">Bank details</div>${bank.map(b => `<div class="s">${esc(b)}</div>`).join('')}` : ''}
 ${i.note ? `<hr><div class="s">Notes: ${esc(i.note)}</div>` : ''}
