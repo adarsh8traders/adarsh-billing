@@ -50,7 +50,7 @@ const staffName = id => (id && S.staff[id]?.name) || '';
 /* ---------- data mapping ---------- */
 const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '', units: Array.isArray(r.units) ? r.units : [], ac: +r.avg_cost || 0, mi: r.merged_into || null });
 const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, sbal: r.saleson_balance, on: r.active ? 1 : 0 });
-const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, by: r.created_by, ts: r.created_at });
+const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, ds: r.dstatus || 'delivered', dAt: r.d_at, dBy: r.d_by, dCr: r.d_credit_by, dRet: r.d_returned, dOrig: r.d_orig_total, dNote: r.d_note, route: r.route, by: r.created_by, ts: r.created_at });
 
 async function fetchAll(table, cols = '*', build = q => q) {
   const out = []; for (let from = 0; ; from += 1000) {
@@ -159,12 +159,15 @@ addEventListener('offline', () => { S.offline = true; drawNav() });
 setInterval(() => { if (S.me && navigator.onLine && (getOutbox().length || S.offline)) { syncNow(); if (S.offline) refresh(['master']) } }, 45000);
 
 /* ---------- navigation ---------- */
-const ICON = { home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+const ICON = { deliv: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7.5 19a1.8 1.8 0 1 0 0-.1M17.5 19a1.8 1.8 0 1 0 0-.1', home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', bills: 'M4 5h16M4 10h16M4 15h10M4 20h7', parties: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 20c0-3-2-5-5-5', items: 'M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10', more: 'M5 12h.01M12 12h.01M19 12h.01' };
 const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parties', 'Parties'], ['items', 'Items'], ['more', 'More']];
+const isDelivery = () => S.me?.role === 'delivery';
+const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
+const DELIV_OK = ['deliv', 'more'];
 const MORE = ['payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
-  n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + NAV.map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
+  n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
 }
 function go(v) { if (location.hash !== '#' + v) history.pushState(null, '', '#' + v); S.view = v; render(); window.scrollTo(0, 0); refresh() }
 function back() { if (history.length > 1 && S.view !== 'home') history.back(); else go('home') }
@@ -177,6 +180,7 @@ function render() {
   if (!S.session || !S.me) { main.innerHTML = vAuth(); return }
   if (!S.loaded) { main.innerHTML = '<p class="sub">Opening your books…</p>'; return }
   if (!S.co.imported_at && isOwner()) { main.innerHTML = vImport(); return }
+  if (isDelivery() && !DELIV_OK.includes(S.view)) S.view = 'deliv';
   const v = VIEWS[S.view] ? S.view : 'home';
   main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${whoBadge()}</div>` : '') + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase' || S.view === 'cart') updTotals();
@@ -245,6 +249,7 @@ const TICON = {
   payments: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16" cy="14.5" r="1.6"/>',
   purchases: '<path d="M3 7h12v10H3zM15 10h4l2 3v4h-6"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
   reports: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-11"/>',
+  deliv: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
   expenses: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 11h6M12 11c2 0 2 4 0 4h-2l3 3"/>',
   more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
 };
@@ -259,7 +264,7 @@ function vHome() {
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)} · location recorded while logged in</span></div>
 <div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
 ${probs ? `<div class="sheet" style="border-color:var(--red);margin:0 14px 12px"><b class="due">${probs} offline ${probs === 1 ? 'entry' : 'entries'} could not be saved</b><p class="mut" style="margin:4px 0 0">Open the item marked "Problem" to fix or discard it.</p></div>` : ''}
-<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
+<div class="tiles"><button class="tile" data-act="newsale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON.bill}</svg><span>New sale</span></button>${tile('parties', 'Parties')}${tile('items', 'Items')}${tile('bills', 'Bills')}${tile('payments', 'Payments')}${tile('purchases', 'Purchases')}${tile('deliv', 'Deliveries')}${tile('expenses', 'Expenses')}${tile('reports', 'Reports')}${tile('more', 'More')}</div>
 ${inv.length ? `<div class="sheet" style="margin:4px 14px 14px"><h2>Today's bills</h2><div class="list">${inv.slice(0, 5).map(rowInv).join('')}</div></div>` : ''}</div>`;
   return mob + `<div class="dhome"><h1>${esc(S.co.name)}</h1><p class="sub">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 <div class="stats"><div class="stat big"><b>${rup(sales)}</b><span>Sales today · ${inv.length} bill${inv.length === 1 ? '' : 's'}</span></div><div class="stat"><b>${rup(col)}</b><span>Collected today</span></div><div class="stat"><b>${rup(out)}</b><span>Total due from customers</span></div><div class="stat"><b>${low}</b><span>Active items out of stock</span></div></div>
@@ -533,8 +538,76 @@ function billStatus(i) {
 }
 function cardInv(i) {
   const [cls, st] = billStatus(i), due = r2(i.total - (i.rcv || 0)), tm = i.ts ? new Date(i.ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
-  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span class="tst ${cls}">● ${st}</span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span></button>
+  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span>${!i.x && !i.pending ? dTag(i) : ''} <span class="tst ${cls}">● ${st}</span></span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span></button>
 <div class="tacts">${!i.x && !i.pending && due > 0 ? `<button data-act="paybill" data-id="${i.id}">₹ Pay</button>` : ''}<button data-act="printinv" data-id="${esc(i.id)}">🖨 ${NATIVE ? 'PDF' : 'Print'}</button><button data-act="shareinv" data-id="${esc(i.id)}">↗ Share</button></div></div>`;
+}
+
+const DST = { pending: ['Not delivered yet', 'dp'], delivered: ['Delivered', 'dd'], partial: ['Part delivered', 'dpa'], undelivered: ['Came back', 'du'] };
+const dTag = i => { const [t, c] = DST[i.ds] || DST.pending; return `<span class="dtag ${c}">${t}</span>` };
+
+/* ---------- deliveries ---------- */
+async function loadDeliv() {
+  const D = S.dv ??= { d: today(), f: 'todo', q: '', route: '' };
+  let q = sb.from('invoices').select('*').eq('cancelled', false).order('id', { ascending: false });
+  q = D.f === 'todo' ? q.in('dstatus', ['pending', 'undelivered']).gte('date', addDays(today(), -10)) : q.eq('date', D.d);
+  const { data, error } = await q.limit(500); if (error) throw error;
+  D.rows = (data || []).map(mInv);
+}
+function vDeliv() {
+  const D = S.dv ??= { d: today(), f: 'todo', q: '', route: '' };
+  if (!D.rows) { loadDeliv().then(() => S.view === 'deliv' && render(), e => { D.rows = []; toast('Could not load: ' + errMsg(e)); render() }); return `<h1>Deliveries</h1><p class="empty">Loading…</p>` }
+  const q = D.q.toLowerCase().trim(), routeOf = i => S.cust[i.cid]?.r || '';
+  const rows = D.rows.filter(i => (!D.route || routeOf(i) === D.route) && (!q || (i.no + ' ' + i.cn + ' ' + routeOf(i)).toLowerCase().includes(q)) && (D.f !== 'done' || ['delivered', 'partial'].includes(i.ds)));
+  const routes = [...new Set(D.rows.map(routeOf).filter(Boolean))].sort();
+  const sum = rows.reduce((s, i) => s + (i.ds === 'delivered' || i.ds === 'partial' ? i.rcv : 0), 0);
+  return `<h1>Deliveries</h1><p class="sub">${D.f === 'todo' ? `${rows.length} bill${rows.length === 1 ? '' : 's'} to deliver` : `${rows.length} bill${rows.length === 1 ? '' : 's'} · collected ${money(sum)}`}</p>
+<div class="seg" style="margin-bottom:10px">${[['todo', 'To deliver'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button class="${D.f === k ? 'on' : ''}" data-act="dvf" data-k="${k}">${l}</button>`).join('')}</div>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap">${D.f !== 'todo' ? `<input type="date" id="dvd" value="${esc(D.d)}" max="${today()}" style="max-width:180px">` : ''}<select id="dvr" style="max-width:220px"><option value="">All routes</option>${routes.map(r => `<option${D.route === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select><input id="dvq" class="grow" placeholder="Search shop or bill no" value="${esc(D.q)}"></div>
+<div class="dlist">${rows.map(i => `<button class="dcard" data-act="opendeliv" data-id="${i.id}"><span class="trow"><b>${esc(i.no)}</b>${dTag(i)}</span><span class="trow"><span class="dshop">${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>${esc(routeOf(i) || '—')} · ${dmy(i.d)} · ${i.lines.length} items</span>${i.ds === 'delivered' || i.ds === 'partial' ? `<span>${esc(payTxt(i))}</span>` : ''}</span></button>`).join('') || '<p class="empty">Nothing here.</p>'}</div>
+${isDelivery() ? '<p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>' : ''}`;
+}
+function openDeliv(id) {
+  const i = (S.dv?.rows || []).find(x => String(x.id) === String(id)); if (!i) return;
+  const done = ['delivered', 'partial'].includes(i.ds) && !isOwner();
+  S.dx = { i, st: i.ds === 'pending' || i.ds === 'undelivered' ? '' : i.ds, ret: {}, cash: '', upi: '', cr: '', note: '' };
+  drawDeliv(done);
+}
+function delivPayable() {
+  const X = S.dx, i = X.i; if (X.st === 'undelivered') return 0;
+  if (X.st !== 'partial') return r2(i.total - (i.rcv || 0));
+  const kept = i.lines.filter((l, k) => !X.ret[k]); return Math.max(0, Math.round(kept.reduce((s, l) => s + (+l.amt || 0), 0)) - (i.rcv || 0));
+}
+function drawDeliv(readOnly) {
+  const X = S.dx, i = X.i, pay = delivPayable(), got = r2((+X.cash || 0) + (+X.upi || 0)), credit = r2(pay - got);
+  const appr = Object.values(S.staff || {}).filter(s => s.active && s.role !== 'delivery').map(s => s.name);
+  const c = S.cust[i.cid] || {};
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">${esc(i.no)} · ${rup(i.total)}</h2><button class="btn sm" data-act="close">Close</button></div>
+<p style="margin:0 0 4px"><b>${esc(i.cn)}</b></p><p class="mut" style="margin:0 0 10px">${esc([c.r, c.m && ('📞 ' + c.m), dmy(i.d)].filter(Boolean).join(' · '))}${c.m ? ` · <a href="tel:${esc(c.m)}">Call</a>` : ''}</p>
+${readOnly ? `<p>${dTag(i)} ${i.dAt ? 'on ' + dmy(i.dAt.slice(0, 10)) + ' ' + IST(i.dAt) : ''}${i.dBy ? ' by ' + esc(staffName(i.dBy)) : ''}</p><p>${esc(payTxt(i))}${i.dCr ? ' · credit approved by ' + esc(i.dCr) : ''}</p>` : `
+<div class="dst">${[['delivered', '✔ Delivered'], ['partial', '½ Part delivered'], ['undelivered', '✖ Not delivered']].map(([k, l]) => `<button class="${X.st === k ? 'on ' + k : ''}" data-act="dvst" data-k="${k}">${l}</button>`).join('')}</div>`}
+${X.st === 'partial' && !readOnly ? '<p class="mut" style="margin:10px 0 4px">Tick the items that came back:</p>' : ''}
+<div class="dlines">${i.lines.map((l, k) => { const x = loadQty(l); const ret = X.st === 'partial' && X.ret[k]; return `<label class="dline ${ret ? 'ret' : ''}">${X.st === 'partial' && !readOnly ? `<input type="checkbox" data-dret="${k}" ${ret ? 'checked' : ''}>` : ''}<span class="t"><b>${esc(l.n)}</b><small>${x.box != null ? num(x.box) + ' ' + esc(x.bxu) + ' = ' : ''}${num(x.base)} ${esc(x.bu)}</small></span><b>${money(l.amt)}</b></label>` }).join('')}
+${(i.dRet || []).map(l => `<div class="dline ret"><span class="t"><b>${esc(l.n)}</b><small>returned · ${num(l.q)} ${esc(l.u)}</small></span><b>${money(l.amt)}</b></div>`).join('')}</div>
+${!readOnly && X.st && X.st !== 'undelivered' ? `<div class="dpay"><div class="row" style="justify-content:space-between"><b>Payable now</b><b class="big">${money(pay)}</b></div>${X.st === 'partial' && pay + (i.rcv || 0) !== i.total ? `<p class="mut" style="margin:2px 0 0">Bill was ${money(i.total)} — returned items removed</p>` : ''}
+<div class="payblk"><label class="pb"><span>Cash ₹</span><input id="dcash" data-dx="cash" value="${esc(X.cash)}" inputmode="decimal" placeholder="0"></label><label class="pb"><span>UPI ₹</span><input id="dupi" data-dx="upi" value="${esc(X.upi)}" inputmode="decimal" placeholder="0"></label></div>
+<p id="dhint" class="payhint">${got > pay + 0.5 ? `<span class="due">Collected ${money(got)} is more than payable ${money(pay)}</span>` : credit > 0.5 ? `<span class="due">${money(credit)} on credit</span>` : '<b>Fully paid</b>'}</p>
+<div id="dcrw" ${credit > 0.5 ? '' : 'hidden'}><span class="flabel">Credit approved by</span><div class="dst">${appr.map(n => `<button class="${X.cr === n ? 'on delivered' : ''}" data-act="dvcr" data-k="${esc(n)}">${esc(n)}</button>`).join('')}</div></div></div>` : ''}
+${!readOnly && X.st ? `<label class="f" style="margin-top:10px">Note<input id="dnote" data-dx="note" value="${esc(X.note)}" placeholder="${X.st === 'undelivered' ? 'Why? e.g. shop closed' : 'Optional'}"></label>
+<button class="btn p" id="dsave" data-act="dvsave" style="width:100%;margin-top:12px;min-height:52px;font-size:18px">Save</button>` : ''}`;
+  dlg.hidden = false;
+}
+async function saveDeliv() {
+  const X = S.dx, i = X.i, pay = delivPayable(), cash = r2(+X.cash || 0), upi = r2(+X.upi || 0), got = r2(cash + upi);
+  if (!X.st) return toast('Choose Delivered, Part delivered or Not delivered');
+  if (X.st === 'partial' && !Object.values(X.ret).some(Boolean)) return toast('Tick the items that came back');
+  if (X.st !== 'undelivered' && got > pay + 0.5) return toast('Collected is more than payable');
+  if (X.st !== 'undelivered' && pay - got > 0.5 && !X.cr) return toast('Choose who approved the credit');
+  if (!navigator.onLine) return toast('Needs internet to save — try again when online');
+  const b = $('#dsave'); b.disabled = true; b.textContent = 'Saving…';
+  const fx = lastFix();
+  const { data, error } = await sb.rpc('deliver_invoice', { p: { id: i.id, status: X.st, returned: Object.keys(X.ret).filter(k => X.ret[k]).map(Number), cash: X.st === 'undelivered' ? 0 : cash, upi: X.st === 'undelivered' ? 0 : upi, credit_by: X.cr, note: X.note, lat: fx?.lat ?? null, lng: fx?.lng ?? null } });
+  if (error) { b.disabled = false; b.textContent = 'Save'; return toast('Not saved: ' + errMsg(error)) }
+  toast(`${i.no} — ${DST[data.dstatus][0]}${got ? ' · ' + money(got) + ' collected' : ''}`); closeDlgQuiet(); S.dv.rows = null; S.lastMaster = 0; refresh(['master', 'day', 'today', 'pay']).catch(() => { }); render();
 }
 
 /* ---------- invoice view / pdf ---------- */
@@ -551,7 +624,7 @@ function invHTML(i) {
 <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div><span class="mut">Bill to</span><br><b>${esc(i.cn)}</b>${i.ca ? '<br>' + esc(i.ca) : ''}${i.cg ? '<br>GSTIN ' + esc(i.cg) : ''}${i.cm ? '<br>Ph ' + esc(i.cm) : ''}</div><div style="text-align:right">No. <b>${esc(i.no)}</b><br>Date ${dmy(i.d)}${i.veh ? '<br>Vehicle ' + esc(i.veh) : ''}</div></div>
 ${(() => { const L = i.lines.map(l => ({ ...l, ...loadQty(l) })), hb = L.some(l => l.box != null); return `<div class="scroll"><table class="stack"><thead><tr><th>Item</th>${hb ? '<th class="n">Box</th>' : ''}<th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(l.n)}</td>${hb ? `<td class="n" data-l="Box"><b>${l.box != null ? num(l.box) + ' ' + esc(l.bxu) : ''}</b></td>` : ''}<td class="n" data-l="Qty">${num(l.base)} ${esc(l.bu)}</td><td class="n" data-l="Rate">${money(+l.base ? l.amt / l.base : l.r)}</td><td class="n" data-l="Amount">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>${hb ? `<p style="margin:6px 0 0"><b>Total boxes to load: ${num(r2(L.reduce((s, l) => s + (+l.box || 0), 0)))}</b></p>` : ''}` })()}
 <div class="tot" style="margin-top:10px"><div>Taxable</div><div>${money(i.taxable)}</div>${i.igst ? `<div>IGST</div><div>${money(i.igst)}</div>` : `<div>CGST</div><div>${money(i.cgst)}</div><div>SGST</div><div>${money(i.sgst)}</div>`}<div>Round off</div><div>${money(i.ro)}</div></div>
-<div class="grand"><span>Total</span>${money(i.total)}</div><p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${' · ' + payTxt(i)}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
+<div class="grand"><span>Total</span>${money(i.total)}</div>${i.ds && i.ds !== 'pending' ? `<p style="margin:8px 0 0">${dTag(i)} ${i.dBy ? 'by ' + esc(staffName(i.dBy)) : ''}${i.dAt ? ' · ' + dmy(i.dAt.slice(0, 10)) : ''}${i.dCr ? ' · credit approved by ' + esc(i.dCr) : ''}${i.dOrig ? ' · bill was ' + money(i.dOrig) + ', items returned: ' + esc((i.dRet || []).map(l => l.n + ' ' + num(l.q) + ' ' + l.u).join(', ')) : ''}${i.dNote ? ' · ' + esc(i.dNote) : ''}</p>` : ''}<p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${' · ' + payTxt(i)}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
 }
 function openInvoice(i) {
   curInv = i; const wa = String(i.cm || '').replace(/\D/g, '').slice(-10);
@@ -1018,7 +1091,9 @@ async function doMerge() {
 
 /* ---------- more, company, staff ---------- */
 function vMore() {
+  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
+<button class="card" data-go="deliv"><b>Deliveries</b><span>Delivered, part delivered, came back; cash/UPI/credit collected</span></button>
 <button class="card" data-go="payments"><b>Payments</b><span>Money received from shops and paid to suppliers</span></button>
 <button class="card" data-go="purchases"><b>Purchases</b><span>Supplier bills — adds stock</span></button>
 <button class="card" data-go="reports"><b>Reports</b><span>Profit & loss, item profit, stock reconciliation, sales, GST, outstanding</span></button>
@@ -1046,13 +1121,13 @@ function vStaff() {
   if (!isOwner()) return '<h1>Staff logins</h1><p class="sub">Only the owner can manage staff.</p>';
   const rows = Object.values(S.staff).sort((a, b) => (b.role === 'owner') - (a.role === 'owner') || a.name.localeCompare(b.name));
   return `<h1>Staff logins</h1><p class="sub">Each person logs in with their own mobile number, so bills show who made them.</p>
-<div class="sheet"><div class="list">${rows.map(s => `<div class="it" style="cursor:default"><span class="t"><b>${esc(s.name)}${s.role === 'owner' ? '<span class="tag">Owner</span>' : ''}${s.active ? '' : '<span class="tag x">Off</span>'}</b><small>${esc(s.mobile)}</small></span>${s.id === S.me.id ? '' : `<button class="btn sm" data-act="staffpw" data-id="${s.id}">New password</button><button class="btn sm ${s.active ? 'd' : ''}" data-act="stafftoggle" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? 'Switch off' : 'Switch on'}</button>`}</div>`).join('')}</div></div>
-<form id="stf" class="sheet grid2"><h2 style="grid-column:1/-1;margin:0">Add a person</h2><label class="f">Name<input name="name" required></label><label class="f">Mobile number<input name="mobile" inputmode="numeric" required></label><label class="f">Password (6+ characters)<input name="password" required minlength="6"></label><label class="f">Role<select name="role"><option value="staff">Staff — billing, payments, purchases</option><option value="owner">Owner — also business details and staff</option></select></label><div class="row" style="grid-column:1/-1;justify-content:flex-end"><button class="btn p" id="stfb">Add person</button></div></form>`
+<div class="sheet"><div class="list">${rows.map(s => `<div class="it" style="cursor:default"><span class="t"><b>${esc(s.name)}${s.role === 'owner' ? '<span class="tag">Owner</span>' : s.role === 'delivery' ? '<span class="tag">Delivery</span>' : ''}${s.active ? '' : '<span class="tag x">Off</span>'}</b><small>${esc(s.mobile)}</small></span>${s.id === S.me.id ? '' : `<button class="btn sm" data-act="staffpw" data-id="${s.id}">New password</button><button class="btn sm ${s.active ? 'd' : ''}" data-act="stafftoggle" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? 'Switch off' : 'Switch on'}</button>`}</div>`).join('')}</div></div>
+<form id="stf" class="sheet grid2"><h2 style="grid-column:1/-1;margin:0">Add a person</h2><label class="f">Name<input name="name" required></label><label class="f">Mobile number<input name="mobile" inputmode="numeric" required></label><label class="f">Password (6+ characters)<input name="password" required minlength="6"></label><label class="f">Role<select name="role"><option value="staff">Staff — billing, payments, purchases</option><option value="owner">Owner — also business details and staff</option><option value="delivery">Delivery boy — deliveries and collection only</option></select></label><div class="row" style="grid-column:1/-1;justify-content:flex-end"><button class="btn p" id="stfb">Add person</button></div></form>`
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', deliv: 'Deliveries', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, deliv: vDeliv, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -1077,6 +1152,11 @@ document.addEventListener('click', async e => {
     case 'mgkind': S.mg = { kind: ds.k, keep: '', rem: {}, q: '' }; render(); return;
     case 'mgkeep': S.mg.keep = ds.id; S.mg.rem = {}; render(); return;
     case 'mgdo': return doMerge();
+    case 'dvf': S.dv.f = ds.k; S.dv.rows = null; render(); return;
+    case 'opendeliv': return openDeliv(ds.id);
+    case 'dvst': S.dx.st = ds.k; if (ds.k !== 'partial') S.dx.ret = {}; drawDeliv(); return;
+    case 'dvcr': S.dx.cr = ds.k; drawDeliv(); return;
+    case 'dvsave': return saveDeliv();
     case 'trkload': S.trk.sum = null; render(); return;
     case 'trksel': S.trk.sid = ds.id; S.trk.sum = null; render(); return;
     case 'ualtadd': { const box = $('#ualt'); box.insertAdjacentHTML('beforeend', altRow({ u: 'CASE' })); return }
@@ -1147,6 +1227,8 @@ document.addEventListener('input', e => {
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.li != null && ds.lf === 'u') return;
+  if (ds.dx && S.dx) { S.dx[ds.dx] = t.value; if (ds.dx !== 'note') { const pay = delivPayable(), got = r2((+S.dx.cash || 0) + (+S.dx.upi || 0)), cr = r2(pay - got), h = $('#dhint'); if (h) h.innerHTML = got > pay + 0.5 ? `<span class="due">Collected ${money(got)} is more than payable ${money(pay)}</span>` : cr > 0.5 ? `<span class="due">${money(cr)} on credit</span>` : '<b>Fully paid</b>'; const w = $('#dcrw'); if (w) w.hidden = !(cr > 0.5) } return }
+  if (t.id === 'dvq') { S.dv.q = t.value; clearTimeout(S._dvT); S._dvT = setTimeout(() => { render() }, 250); return }
   if (ds.cntid) { const id = ds.cntid, it = S.items[id]; S.cnt.vals[id] = t.value; lsSet('cnt', S.cnt); const el = document.getElementById('cd_' + id); if (el && it) { const d = t.value === '' ? null : r2(+t.value - it.st); el.className = d ? (d < 0 ? 'due' : 'neg') : 'mut'; el.textContent = d === null ? '' : d === 0 ? 'Matches' : (d > 0 ? '+' : '') + num(d) + ' ' + it.u } clearTimeout(S._cnT); S._cnT = setTimeout(() => { const a = document.activeElement?.id; render(); if (a) document.getElementById(a)?.focus() }, 900); return }
   if (t.id === 'cntnote') { S.cnt.note = t.value; lsSet('cnt', S.cnt); return }
   if (t.id === 'mgq') { S.mg.q = t.value; clearTimeout(S._mgT); S._mgT = setTimeout(render, 250); return }
@@ -1165,6 +1247,9 @@ document.addEventListener('change', e => {
   else if (t.id === 'rfrom') S.rep.from = t.value; else if (t.id === 'rto') S.rep.to = t.value;
   else if (t.id === 'seedf' && t.files[0]) importSeed(t.files[0]);
   else if (t.id === 'autoprint') lsSet('autoprint', t.checked);
+  else if (t.dataset.dret != null && S.dx) { S.dx.ret[t.dataset.dret] = t.checked; drawDeliv() }
+  else if (t.id === 'dvd' && t.value) { S.dv.d = t.value; S.dv.rows = null; render() }
+  else if (t.id === 'dvr') { S.dv.route = t.value; render() }
   else if (t.id === 'trkd' && t.value) { S.trk.d = t.value; S.trk.sum = null; render() }
   else if (t.id === 'trks') { S.trk.sid = t.value; S.trk.sum = null; render() }
   else if (t.id === 'expm' && t.value) { S.expM = t.value; S.exps = null; render(); refresh(['exp']) }
