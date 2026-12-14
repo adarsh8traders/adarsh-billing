@@ -298,3 +298,8 @@ body{padding-top:env(safe-area-inset-top)}
 .arow.has{background:light-dark(#f3f6ff,#1b2236)}
 .arow .t{flex:1;display:grid;gap:2px}.arow .t small{color:var(--mut)}
 .aus{display:flex;gap:6px}.aus label{display:grid;justify-items:center;gap:2px}.aus input{width:64px;text-align:center;font-size:18px;min-height:44px;padding:4px}.aus span{font-size:11px;font-weight:700;color:var(--mut)}
+.bulkbar{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--soft);border:1.5px solid var(--blue);border-radius:12px;padding:8px 12px;margin-bottom:8px}
+.bulkbar select{max-width:260px}.bulkbar input[type=checkbox]{width:22px;height:22px;min-height:22px}
+@media (max-width:899px){.bulkbar{top:56px}}
+.irow.sel{cursor:pointer}.irow.sel input{width:22px;height:22px;min-height:22px;flex:none}
+.irow.sel.on{background:var(--soft);outline:1.5px solid var(--blue)}
