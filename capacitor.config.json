@@ -5,5 +5,13 @@
  "android": {
   "allowMixedContent": false,
   "useLegacyBridge": true
+ },
+ "plugins": {
+  "CapacitorUpdater": {
+   "autoUpdate": false,
+   "resetWhenUpdate": true,
+   "statsUrl": "",
+   "appReadyTimeout": 15000
+  }
  }
 }

@@ -20,7 +20,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Native key (changes only when plugins or Android code change)
+        run: |
+          NK=$( (jq -c '[.dependencies,.devDependencies]|map(with_entries(select(.key|test("capacitor|capgo"))))' package.json; cat capacitor.config.json; find android/app/src android/app/build.gradle android/build.gradle android/variables.gradle -type f 2>/dev/null | sort | xargs cat) | sha1sum | cut -c1-8)
+          echo "NATIVE_KEY=$NK" >> $GITHUB_ENV
+          echo "Native key: $NK"
       - run: npm run build
+        env:
+          VITE_BUILD: ${{ github.run_number }}
+      - name: Over-the-air bundle
+        run: |
+          N=${{ github.run_number }}
+          (cd dist && zip -qr ../bundle.zip .)
+          mkdir -p dist/ota && mv bundle.zip dist/ota/bundle-$N.zip
+          printf '{"version":"%s","nk":"%s","url":"https://adarsh8traders.github.io/adarsh-billing/ota/bundle-%s.zip"}' "$N" "$NATIVE_KEY" "$N" > dist/ota/latest.json
+          cat dist/ota/latest.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -28,12 +42,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - run: rm -rf dist/ota   # the phone app does not need its own update zip inside
       - run: npx cap sync android
       - name: Build APK
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           BUILD_NUMBER: ${{ github.run_number }}
+          NATIVE_KEY: ${{ env.NATIVE_KEY }}
         run: |
           cd android && chmod +x gradlew
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then

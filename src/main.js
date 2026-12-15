@@ -5,6 +5,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { thermalHTML, printHTML } from './thermal.js';
 import { startTracking, stopTracking, lastFix, flush as flushGps } from './track.js';
+import { otaReady, otaCheck, appBuild } from './ota.js';
 
 const SUPABASE_URL = 'https://nyuenbvsssujfyrrkdkc.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_NiU6KcLWoSEhOd6s5Bkxnw_JJeV5RwC';
@@ -804,6 +805,16 @@ async function shareDaybook() {
   window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener');
 }
 
+/* ---------- over-the-air updates ---------- */
+const OTA_UI = {
+  toast: m => toast(m),
+  ready: (v, apply) => { S.otaApply = apply; S.otaV = v; const b = $('#otabar'); if (b) b.remove(); document.body.insertAdjacentHTML('beforeend', `<div id="otabar" class="otabar"><span>Update 1.${v} is ready</span><button class="btn sm p" data-act="otaapply">Restart now</button><button class="x" data-act="otalater" aria-label="Later">×</button></div>`) },
+  needApk: v => { if (lsGet('apkask') === v) return; lsSet('apkask', v); document.body.insertAdjacentHTML('beforeend', `<div id="otabar" class="otabar"><span>Version 1.${v} needs a one-time app install</span><a class="btn sm p" href="https://github.com/adarsh8traders/adarsh-billing/releases/latest/download/Adarsh-Billing.apk">Download</a><button class="x" data-act="otalater" aria-label="Later">×</button></div>`) }
+};
+otaReady();
+setTimeout(() => otaCheck(OTA_UI), 4000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') otaCheck(OTA_UI) });
+
 /* ---------- invoice view / pdf ---------- */
 function loadQty(l) {                     // line quantity for the loader: base units + boxes
   const it = S.items[l.iid] || S.items[String(l.item_id)], f = +l.f || 1, base = r2((+l.q || 0) * f);
@@ -1309,7 +1320,7 @@ async function doMerge() {
 
 /* ---------- more, company, staff ---------- */
 function vMore() {
-  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>`;
+  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button> ${NATIVE ? `<button class="btn" data-act="otacheck">Check for updates (1.${appBuild || '?'})</button>` : ''}</p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
 <button class="card" data-go="audit"><b>Stock audit</b><span>Daily category count, Mon–Sat. Records boxes and packets — does not change stock</span></button>
 <button class="card" data-go="daybook"><b>Day book</b><span>End-of-day sheet per delivery person: sale, credit, UPI, expenses, cash count</span></button>
@@ -1322,7 +1333,7 @@ function vMore() {
 ${isOwner() ? '<button class="card" data-go="track"><b>Staff tracking</b><span>Attendance, live location, route map and where bills were made</span></button>' : ''}
 ${isOwner() ? '<button class="card" data-go="merge"><b>Merge duplicates</b><span>Join repeated items, shops or suppliers into one</span></button>' : ''}
 ${isOwner() ? `<button class="card" data-go="company"><b>Business details</b><span>Name, GSTIN, bill numbering, bank, paper size</span></button><button class="card" data-go="staff"><b>Staff logins</b><span>Add counter staff and salesmen, reset passwords</span></button>` : ''}
-<button class="card" data-act="logout"><b>Log out</b><span>Sign out of this phone</span></button></div>`
+<button class="card" data-act="logout"><b>Log out</b><span>Sign out of this phone</span></button>${NATIVE ? `<button class="card" data-act="otacheck"><b>Check for updates</b><span>App version 1.${appBuild || '?'}</span></button>` : ''}</div>`
 }
 function vCompany() {
   if (!isOwner()) return '<h1>Business details</h1><p class="sub">Only the owner can change these.</p>';
@@ -1400,6 +1411,9 @@ document.addEventListener('click', async e => {
     case 'imgdel': S._imgDel = true; S._img = null; e.target.closest('.ithumb')?.remove(); return;
     case 'bcat': S.bcat = ds.k; lsSet('bcat', ds.k); render(); return;
     case 'bstep': { const l = curDraft().lines.find(x => x.iid === ds.id); return setQty(ds.id, (l ? +l.q || 0 : 0) + +ds.d) }
+    case 'otaapply': $('#otabar')?.remove(); toast('Restarting…'); return S.otaApply?.();
+    case 'otalater': $('#otabar')?.remove(); return;
+    case 'otacheck': return otaCheck(OTA_UI, true);
     case 'iselmode': S.isel = S.isel ? null : {}; render(); return;
     case 'ishowdel': S.ishow = S.ishow === 'deleted' ? '' : 'deleted'; S.isel = S.isel ? {} : null; render(); return;
     case 'arrange': return arrangeDlg();
