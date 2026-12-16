@@ -64,16 +64,17 @@ async function loadMaster(force) {
   try { await loadMasterNet() } catch (e) { if (isRetryable(e) && useCache()) { S.offline = true; return } throw e }
 }
 async function loadMasterNet() {
-  const [co, st, it, cu, su, ca] = await Promise.all([
+  const [co, st, it, cu, su, ca, ac] = await Promise.all([
     sb.from('company').select('*').eq('id', 1).single(),
     sb.from('staff').select('*'),
-    fetchAll('items', '*', q => q.order('id')), fetchAll('customers', '*', q => q.order('id')), fetchAll('suppliers', '*', q => q.order('id')), sb.from('categories').select('*').order('sort_order')]);
+    fetchAll('items', '*', q => q.order('id')), fetchAll('customers', '*', q => q.order('id')), fetchAll('suppliers', '*', q => q.order('id')), sb.from('categories').select('*').order('sort_order'), sb.from('accounts').select('*').eq('active', true).order('sort')]);
   if (co.error) throw co.error;
   S.co = co.data; S.staff = Object.fromEntries((st.data || []).map(s => [s.id, s]));
   S.items = Object.fromEntries(it.map(r => [String(r.id), mItem(r)]));
   S.cust = Object.fromEntries(cu.map(r => [String(r.id), mParty(r)]));
   S.sup = Object.fromEntries(su.map(r => [String(r.id), mParty(r)]));
   S.cats = ca.error ? (S.cats || []) : ca.data;
+  S.accts = ac?.error ? (S.accts || []) : (ac?.data || []);
   S.lastMaster = Date.now(); S.offline = false;
   saveCache(); applyPending();
 }
@@ -166,7 +167,7 @@ const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parti
 const isDelivery = () => S.me?.role === 'delivery';
 const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['daybook', 'Day book'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
 const DELIV_OK = ['deliv', 'daybook', 'dbhist', 'more'];
-const MORE = ['audit', 'dbhist', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
+const MORE = ['bank', 'audit', 'dbhist', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -881,6 +882,76 @@ otaReady();
 setTimeout(() => otaCheck(OTA_UI), 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') otaCheck(OTA_UI) });
 
+/* ---------- banking ---------- */
+const isCounterName = n => /(counter|cash|walk[ -]?in)/i.test(n || '');
+const acctBy = role => (S.accts || []).find(a => a.role === role);
+function defAcct(mode, partyName, kind) {
+  if (/^cash/i.test(mode || 'Cash')) return acctBy('cash')?.id;
+  if (kind === 'in') return (isCounterName(partyName) ? acctBy('counter_upi') : acctBy('route_upi'))?.id;
+  return acctBy('counter_upi')?.id;
+}
+const acctName = id => (S.accts || []).find(a => a.id === +id)?.name || '';
+const acctSel = (name, sel, extra = '') => `<select name="${name}" ${extra}>${(S.accts || []).map(a => `<option value="${a.id}"${+sel === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+const MOVES = [['deposit', 'Cash deposit to bank', 'cash', 'bank'], ['withdraw', 'Cash withdrawn from bank', 'bank', 'cash'], ['transfer', 'Transfer between banks', 'bank', 'bank'], ['charge', 'Bank charges', 'bank', null], ['interest', 'Interest received', null, 'bank'], ['income', 'Other money in', null, 'any'], ['expense', 'Other money out', 'any', null]];
+async function loadBank() {
+  const K = S.bk ??= { d: today(), acc: '', from: today().slice(0, 7) + '-01', to: today() };
+  const [b, l] = await Promise.all([sb.rpc('account_balances', { p_on: K.d }), sb.rpc('money_ledger', { p_from: K.from, p_to: K.to })]);
+  if (b.error) throw b.error; if (l.error) throw l.error;
+  K.bal = b.data || []; K.led = (l.data || []).sort((x, y) => (x.date + x.at).localeCompare(y.date + y.at));
+}
+function vBank() {
+  if (!isOwner()) return '<h1>Banking</h1><p class="sub">Only the owner can see this.</p>';
+  const K = S.bk ??= { d: today(), acc: '', from: today().slice(0, 7) + '-01', to: today() };
+  if (!K.bal) { loadBank().then(() => S.view === 'bank' && render(), e => toast('Could not load: ' + errMsg(e))); return '<h1>Banking</h1><p class="empty">Loading…</p>' }
+  const tot = K.bal.reduce((t, a) => t + +a.balance, 0);
+  const acc = K.acc ? K.bal.find(a => String(a.id) === String(K.acc)) : null;
+  const rows = K.led.filter(l => !K.acc || String(l.account_id) === String(K.acc));
+  let run = 0; if (acc) { const before = +acc.balance - K.led.filter(l => String(l.account_id) === String(acc.id) && l.date > K.to).reduce((t, l) => t + +l.amt, 0); run = before - rows.reduce((t, l) => t + +l.amt, 0) }
+  const noAcc = K.led.filter(l => !l.account_id).length;
+  return `<h1>Banking</h1><p class="sub">Where money is today · total ${money(tot)}</p>
+<div class="bcards">${K.bal.map(a => `<button class="bcard ${String(K.acc) === String(a.id) ? 'on' : ''}" data-act="bkacc" data-id="${a.id}"><span class="bn">${a.kind === 'cash' ? '💵' : '🏦'} ${esc(a.name)}</span><b class="${+a.balance < 0 ? 'due' : ''}">${money(a.balance)}</b><small>Today +${money(a.today_in)} · −${money(a.today_out)}</small></button>`).join('')}</div>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">${MOVES.slice(0, 3).map(m => `<button class="btn ${m[0] === 'deposit' ? 'p' : ''}" data-act="bkmove" data-k="${m[0]}">${m[1]}</button>`).join('')}<select id="bkmore" style="max-width:200px"><option value="">More entries…</option>${MOVES.slice(3).map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}<option value="opening">Set opening balances</option></select></div>
+<div class="sheet"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2 style="margin:0">${acc ? esc(acc.name) + ' statement' : 'All money movement'}</h2><span class="row" style="gap:6px"><input type="date" id="bkf" value="${esc(K.from)}" style="max-width:160px"><span class="mut">to</span><input type="date" id="bkt" value="${esc(K.to)}" max="${today()}" style="max-width:160px">${acc ? '<button class="btn sm" data-act="bkacc" data-id="">All accounts</button>' : ''}</span></div>
+${noAcc ? `<p class="due">${noAcc} entries have no account — tap them to set one.</p>` : ''}
+${rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Details</th>${acc ? '' : '<th>Account</th>'}<th class="n">In</th><th class="n">Out</th>${acc ? '<th class="n">Balance</th>' : ''}</tr></thead><tbody>${acc ? `<tr><td>${dmy(K.from)}</td><td><b>Opening</b></td><td></td><td></td><td class="n"><b>${money(run)}</b></td></tr>` : ''}${rows.map(l => { run += +l.amt; return `<tr ${l.src === 'move' ? `data-act="bkdelmove" data-id="${l.ref_id}"` : l.src === 'payment' ? `data-act="bkfixpay" data-id="${l.ref_id}"` : ''} style="cursor:pointer"><td data-l="Date">${dmy(l.date)}</td><td data-l="Details">${esc(l.label)}<br><small class="mut">${esc(l.mode || '')}${l.by_staff ? ' · ' + esc(staffName(l.by_staff) || '') : ''}</small></td>${acc ? '' : `<td data-l="Account">${l.account_id ? esc(acctName(l.account_id)) : '<span class="due">not set</span>'}</td>`}<td class="n" data-l="In">${l.amt > 0 ? money(l.amt) : ''}</td><td class="n" data-l="Out">${l.amt < 0 ? money(-l.amt) : ''}</td>${acc ? `<td class="n" data-l="Balance"><b>${money(run)}</b></td>` : ''}</tr>` }).join('')}</tbody></table></div>` : '<p class="empty">No movement in these dates.</p>'}
+${csvBtn('money-' + (acc ? acc.name : 'all') + '-' + K.from + '-' + K.to, ['Date', 'Account', 'Details', 'Mode', 'In', 'Out'], rows.map(l => [l.date, acctName(l.account_id), l.label, l.mode || '', l.amt > 0 ? +l.amt : '', l.amt < 0 ? -l.amt : '']))}</div>
+<p class="mut">Rules: Cash → Cash in hand · counter UPI → ${esc(acctBy('counter_upi')?.name || '')} · route UPI → ${esc(acctBy('route_upi')?.name || '')}. Tap a payment to move it to another account.</p>`;
+}
+function moveDlg(k) {
+  const m = MOVES.find(x => x[0] === k); const opt = side => side === 'cash' ? (S.accts || []).filter(a => a.kind === 'cash') : side === 'bank' ? (S.accts || []).filter(a => a.kind === 'bank') : (S.accts || []);
+  const sel = (nm, side, def) => `<select name="${nm}">${opt(side).map(a => `<option value="${a.id}"${a.id === def ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+  const defBank = k === 'deposit' ? acctBy('route_upi')?.id : acctBy('counter_upi')?.id;
+  dbox.innerHTML = `<h2>${m[1]}</h2><form id="mvf" class="grid2"><label class="f">Date<input type="date" name="d" value="${today()}" max="${today()}"></label><label class="f">Amount (₹)<input name="amt" inputmode="decimal" required></label>
+${m[2] ? `<label class="f">From${sel('from', m[2], m[2] === 'cash' ? acctBy('cash')?.id : defBank)}</label>` : ''}${m[3] ? `<label class="f">To${sel('to', m[3], m[3] === 'cash' ? acctBy('cash')?.id : k === 'transfer' ? acctBy('route_upi')?.id : defBank)}</label>` : ''}
+<label class="f" style="grid-column:1/-1">Note<input name="note" placeholder="${k === 'deposit' ? 'e.g. Deposited by Vinay, slip no.' : 'Details'}"></label>
+<div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="mvsb">Save</button></div></form>`;
+  dlg.hidden = false;
+  $('#mvf').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), amt = r2(+f.amt);
+    if (!(amt > 0)) return toast('Enter an amount'); if (f.from && f.to && f.from === f.to) return toast('From and To must be different');
+    $('#mvsb').disabled = true;
+    const { error } = await sb.from('money_moves').insert({ date: f.d, kind: k, from_account: f.from ? +f.from : null, to_account: f.to ? +f.to : null, amount: amt, note: f.note || '' });
+    if (error) { $('#mvsb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
+    toast(`${m[1]} ${money(amt)} saved`); closeDlgQuiet(); S.bk.bal = null; render();
+  };
+}
+function openingDlg() {
+  dbox.innerHTML = `<h2>Opening balances</h2><p class="mut">Balance in each account at the start of the date you choose (from your bank passbook / cash count).</p><form id="opf">${(S.accts || []).map(a => `<div class="grid2" style="margin-bottom:6px"><label class="f">${esc(a.name)} ₹<input name="o${a.id}" inputmode="decimal" value="${esc(a.opening)}"></label><label class="f">As on<input type="date" name="d${a.id}" value="${esc(a.opening_date)}"></label></div>`).join('')}
+<div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="opsb">Save</button></div></form>`;
+  dlg.hidden = false;
+  $('#opf').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); $('#opsb').disabled = true;
+    for (const a of S.accts) { const { error } = await sb.from('accounts').update({ opening: r2(+f['o' + a.id] || 0), opening_date: f['d' + a.id] }).eq('id', a.id); if (error) { $('#opsb').disabled = false; return toast('Not saved: ' + errMsg(error)) } }
+    toast('Opening balances saved'); closeDlgQuiet(); S.lastMaster = 0; await loadMaster(true); S.bk.bal = null; render();
+  };
+}
+async function fixPayAcct(id) {
+  const l = S.bk.led.find(x => x.src === 'payment' && String(x.ref_id) === String(id)); if (!l) return;
+  dbox.innerHTML = `<h2>Move payment</h2><p>${esc(l.label)} · ${money(Math.abs(l.amt))} · ${dmy(l.date)}</p><form id="fpf"><label class="f">Account${acctSel('acc', l.account_id)}</label><div class="row" style="justify-content:flex-end;margin-top:10px"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p">Save</button></div></form>`;
+  dlg.hidden = false;
+  $('#fpf').onsubmit = async e => { e.preventDefault(); const acc = +new FormData(e.target).get('acc'); const { error } = await sb.from('payments').update({ account_id: acc }).eq('id', id); if (error) return toast('Not saved: ' + errMsg(error)); toast('Moved to ' + acctName(acc)); closeDlgQuiet(); S.bk.bal = null; render() };
+}
+
 /* ---------- day book history ---------- */
 async function loadDbHist() {
   const H = S.dbh ??= { m: today().slice(0, 7), drv: '' };
@@ -1167,13 +1238,13 @@ function newPay(k, pid, bill) {
   dbox.innerHTML = `<h2>${k === 'out' ? 'Pay supplier' : 'Receive payment'}${bill ? ` <small class="mut">for bill ${esc(bill.no)}</small>` : ''}</h2><form id="payf" class="grid2">
 <div style="grid-column:1/-1" id="paypick">${p ? payChip(kind, p) : paySearch(kind)}</div>
 <label class="f">Amount (₹)<input name="amt" id="pamt" inputmode="decimal" required value="${due > 0 ? due : ''}"></label><label class="f">Date<input type="date" name="d" value="${today()}"></label>
-<label class="f">Mode<select name="mode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option>${m}</option>`).join('')}</select></label><label class="f">Reference / note<input name="ref" placeholder="UPI ref, cheque no." value="${bill ? 'Bill ' + esc(bill.no) : ''}"></label>
+<label class="f">Mode<select name="mode" id="pmode">${['Cash', 'UPI', 'Cheque', 'Bank'].map(m => `<option>${m}</option>`).join('')}</select></label>${isOwner() ? `<label class="f">Account${acctSel('acc', defAcct('Cash', '', k), 'id="pacc"')}</label>` : ''}<label class="f">Reference / note<input name="ref" placeholder="UPI ref, cheque no." value="${bill ? 'Bill ' + esc(bill.no) : ''}"></label>
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="paysb">Save</button></div></form>`; dlg.hidden = false;
   $('#payf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const c = partyOf(kind, S._payP);
     if (!c) return toast('Choose a party'); const amt = r2(+f.amt); if (!(amt > 0)) return toast('Enter an amount');
     $('#paysb').disabled = true;
-    const p = { kind: k, party_id: +c.id, amount: amt, mode: f.mode, ref: f.ref || '', date: f.d, client_ref: uuid() };
+    const p = { kind: k, party_id: +c.id, amount: amt, mode: f.mode, ref: f.ref || '', date: f.d, client_ref: uuid(), account_id: f.acc ? +f.acc : '' };
     if (bill && !bill.pending && typeof bill.id === 'number') p.invoice_id = bill.id;
     const offline = () => { setOutbox([...getOutbox(), { type: 'pay', ref: p.client_ref, p, pay: { id: 'p_' + p.client_ref, pending: true, date: f.d, kind: k, party_name: c.n, amount: amt, mode: f.mode, ref: f.ref || '', created_by: S.me.id }, at: Date.now() }]); S.offline = true; useCache(); toast(`${money(amt)} saved on this phone — it will sync when online`); closeDlg() };
     if (S.offline || !navigator.onLine) return offline();
@@ -1299,13 +1370,13 @@ ${Object.keys(byC).length ? `<div class="sheet">${bars(Object.entries(byC).sort(
 }
 function newExpense() {
   dbox.innerHTML = `<h2>Add expense</h2><form id="expf" class="grid2"><label class="f">Date<input type="date" name="date" value="${today()}"></label><label class="f">Category<input name="category" list="excl" required placeholder="Salary, rent, fuel…"><datalist id="excl">${EXCATS.map(c => `<option value="${c}">`).join('')}</datalist></label>
-<label class="f">Amount (₹)<input name="amount" inputmode="decimal" required></label><label class="f">Paid by<select name="mode">${['Cash', 'UPI', 'Bank', 'Cheque'].map(m => `<option>${m}</option>`).join('')}</select></label>
+<label class="f">Amount (₹)<input name="amount" inputmode="decimal" required></label><label class="f">Paid from${acctSel('acc', acctBy('cash')?.id)}</label>
 <label class="f" style="grid-column:1/-1">Note<input name="note" placeholder="e.g. Vinay salary Nov, diesel KA-29"></label>
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="expsb">Save</button></div></form>`; dlg.hidden = false;
   $('#expf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const amt = r2(+f.amount); if (!(amt > 0)) return toast('Enter an amount');
     $('#expsb').disabled = true;
-    const { error } = await sb.from('expenses').insert({ date: f.date, category: f.category.trim(), amount: amt, mode: f.mode, note: f.note || '', client_ref: uuid() });
+    const ac = (S.accts || []).find(a => a.id === +f.acc); const { error } = await sb.from('expenses').insert({ date: f.date, category: f.category.trim(), amount: amt, mode: ac ? (ac.kind === 'cash' ? 'Cash' : 'Bank') : 'Cash', account_id: ac?.id ?? null, note: f.note || '', client_ref: uuid() });
     if (error) { $('#expsb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
     toast(`${money(amt)} ${f.category} saved`); closeDlgQuiet(); S.expM = f.date.slice(0, 7); await refresh(['exp']); render();
   };
@@ -1423,6 +1494,7 @@ function vMore() {
 <button class="card" data-go="reports"><b>Reports</b><span>Profit & loss, item profit, stock reconciliation, sales, GST, outstanding</span></button>
 <button class="card" data-go="expenses"><b>Expenses</b><span>Salary, rent, fuel, vehicle and other costs</span></button>
 <button class="card" data-go="stockcount"><b>Stock count</b><span>Count shelves, fix stock, record opening stock</span></button>
+${isOwner() ? '<button class="card" data-go="bank"><b>Banking</b><span>Cash in hand, Kotak, PNB 224, PNB 133 — balances, deposits, transfers, statements</span></button>' : ''}
 ${isOwner() ? '<button class="card" data-go="track"><b>Staff tracking</b><span>Attendance, live location, route map and where bills were made</span></button>' : ''}
 ${isOwner() ? '<button class="card" data-go="merge"><b>Merge duplicates</b><span>Join repeated items, shops or suppliers into one</span></button>' : ''}
 ${isOwner() ? `<button class="card" data-go="company"><b>Business details</b><span>Name, GSTIN, bill numbering, bank, paper size</span></button><button class="card" data-go="staff"><b>Staff logins</b><span>Add counter staff and salesmen, reset passwords</span></button>` : ''}
@@ -1450,8 +1522,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', dbhist: 'Day book history', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, dbhist: vDbHist, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', bank: 'Banking', dbhist: 'Day book history', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, bank: vBank, dbhist: vDbHist, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('focusin', e => { const t = e.target; if (t.dataset?.combo) { t.select?.(); comboList(t.dataset.combo, '') } });
@@ -1515,6 +1587,10 @@ document.addEventListener('click', async e => {
     case 'otalater': $('#otabar')?.remove(); return;
     case 'otacheck': return otaCheck(OTA_UI, true);
     case 'combopick': { const el = document.getElementById(ds.id + '_r'); el?.classList.remove('open'); return comboPick(ds.id, ds.v) }
+    case 'bkacc': S.bk.acc = ds.id; render(); return;
+    case 'bkmove': return moveDlg(ds.k);
+    case 'bkfixpay': return fixPayAcct(ds.id);
+    case 'bkdelmove': { if (!await ask('Delete this entry?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('money_moves').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); S.bk.bal = null; render(); return }
     case 'iselmode': S.isel = S.isel ? null : {}; render(); return;
     case 'ishowdel': S.ishow = S.ishow === 'deleted' ? '' : 'deleted'; S.isel = S.isel ? {} : null; render(); return;
     case 'arrange': return arrangeDlg();
@@ -1611,6 +1687,9 @@ document.addEventListener('change', e => {
   else if (t.id === 'bulkact' && t.value) { const a = t.value; t.value = ''; runBulk(a) }
   else if (t.id === 'audother' && t.value) { S.au.cat = t.value; render() }
   else if (t.dataset.aplan != null) { const plan = { ...(S.co.audit_plan || {}) }; if (t.value) plan[t.dataset.aplan] = +t.value; else delete plan[t.dataset.aplan]; sb.from('company').update({ audit_plan: plan }).eq('id', 1).then(({ error }) => { if (error) return toast('Not saved: ' + errMsg(error)); S.co.audit_plan = plan; toast('Plan saved'); render() }) }
+  else if (t.id === 'pmode' && $('#pacc')) { const c = (S._payK === 'out' ? S.sup : S.cust)[S._payP] || {}; $('#pacc').value = defAcct(t.value, c.n, S._payK || 'in') }
+  else if (t.id === 'bkmore' && t.value) { const v = t.value; t.value = ''; if (v === 'opening') openingDlg(); else moveDlg(v) }
+  else if ((t.id === 'bkf' || t.id === 'bkt') && t.value) { S.bk[t.id === 'bkf' ? 'from' : 'to'] = t.value; S.bk.bal = null; render() }
   else if (t.id === 'dbhm' && t.value) { S.dbh.m = t.value; S.dbh.rows = null; render() }
   else if (t.id === 'dbhd') { S.dbh.drv = t.value; S.dbh.rows = null; render() }
   else if (t.id === 'dbd' && t.value) { S.db.d = t.value; S.db.calc = null; render() }

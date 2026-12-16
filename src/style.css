@@ -316,3 +316,7 @@ body{padding-top:env(safe-area-inset-top)}
 .combo .res button:hover,.combo .res button:focus{background:var(--soft)}
 .combo{border:1.5px solid var(--line);border-radius:10px;background:var(--sh)}
 .hero .combo{background:rgb(255 255 255/.14);border-color:rgb(255 255 255/.35)}
+.bcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.bcard{display:grid;gap:4px;text-align:left;background:var(--sh);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer}
+.bcard.on{border-color:var(--blue);background:var(--soft)}.bcard .bn{font-weight:600}.bcard b{font-size:22px}.bcard small{color:var(--mut)}
+@media (max-width:899px){.bcards{grid-template-columns:1fr 1fr}.bcard b{font-size:18px}}
