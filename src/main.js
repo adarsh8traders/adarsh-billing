@@ -75,6 +75,11 @@ async function loadMasterNet() {
   S.sup = Object.fromEntries(su.map(r => [String(r.id), mParty(r)]));
   S.cats = ca.error ? (S.cats || []) : ca.data;
   S.accts = ac?.error ? (S.accts || []) : (ac?.data || []);
+  if (S.co.reset_at && lsGet('reset_at') !== S.co.reset_at) {   // owner started fresh: drop this device's old test data
+    setPool([]); setOutbox([]); lsSet('draft', null); S.draft = blankBill(); lsSet('cnt', null); S.cnt = { kind: 'count', vals: {}, note: '' };
+    Object.keys(localStorage).filter(k => /^ab_(aud_|gps_)/.test(k)).forEach(k => localStorage.removeItem(k));
+    lsSet('reset_at', S.co.reset_at); S.todayInv = []; S.pays = []; S.inv = null;
+  }
   S.lastMaster = Date.now(); S.offline = false;
   saveCache(); applyPending();
 }
@@ -1299,7 +1304,7 @@ async function runRep() {
       const neg = rows.filter(x => x.now_stock < 0).length, adj = rows.filter(x => x.adjusted).length, last = cq.data?.[0];
       const val = rows.reduce((s, x) => s + Math.max(0, x.closing) * costOf(x.it), 0);
       S.repOut = `<div class="stats"><div class="stat big"><b>${rup(val)}</b><span>Stock value at ${dmy(r.to)} (at cost)</span></div><div class="stat"><b>${neg}</b><span>Items below zero now</span></div><div class="stat"><b>${last ? dmy(last.date) : '—'}</b><span>${last ? `Last ${last.kind === 'opening' ? 'opening stock' : 'count'} · ${last.items} items · ${money(last.diff_value)} difference` : 'No stock count yet — do one under Stock count'}</span></div></div>
-<p class="mut">Opening + purchased − sold ± adjustments = closing, in each item's base unit. Adjustments are stock counts, manual edits and merges (${adj} items). Stock history starts from 8 Dec 2026.</p>
+<p class="mut">Opening + purchased − sold ± adjustments = closing, in each item's base unit. Adjustments are stock counts, manual edits and merges (${adj} items). Stock history starts from the fresh start on 16 Dec 2026 — record Opening stock first.</p>
 ${table(['Item', 'Unit', 'Opening', 'Purchased', 'Sold', 'Adjusted', 'Closing', 'Now'], rows.map(x => [x.it.n, x.it.u, num(x.opening), num(x.purchased), num(x.sold), x.adjusted ? (x.adjusted > 0 ? '+' : '') + num(x.adjusted) : '', num(x.closing), num(x.now_stock)]), [2, 3, 4, 5, 6, 7])}
 ${csvBtn('stock-reconciliation', ['Item', 'Unit', 'Opening', 'Purchased', 'Sold', 'Adjusted', 'Closing', 'Now', 'Cost per unit'], rows.map(x => [x.it.n, x.it.u, x.opening, x.purchased, x.sold, x.adjusted, x.closing, x.now_stock, costOf(x.it)]))}`;
       el.innerHTML = S.repOut; return;
