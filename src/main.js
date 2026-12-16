@@ -165,8 +165,8 @@ const ICON = { daybook: 'M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5', deliv: 'M3 7h11
 const NAV = [['home', 'Home'], ['bill', 'New bill'], ['bills', 'Bills'], ['parties', 'Parties'], ['items', 'Items'], ['more', 'More']];
 const isDelivery = () => S.me?.role === 'delivery';
 const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['daybook', 'Day book'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
-const DELIV_OK = ['deliv', 'daybook', 'more'];
-const MORE = ['audit', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
+const DELIV_OK = ['deliv', 'daybook', 'dbhist', 'more'];
+const MORE = ['audit', 'dbhist', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -191,7 +191,7 @@ function render() {
   if (S.view === 'daybook' && isOwner() && S.db?.calc) loadDbList().catch(() => { });
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv', 'audit'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv', 'audit', 'dbhist'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -260,7 +260,25 @@ const TICON = {
   more: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
 };
 const tile = (v, l) => `<button class="tile" data-go="${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${TICON[v]}</svg><span>${l}</span></button>`;
-function routeSelect(id) { const routes = [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort(); return `<select id="${id}" class="rsel" aria-label="Route"><option value="">All routes</option>${routes.map(r => `<option${S.route === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>` }
+const allRoutes = () => [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort();
+function routeSelect(id) { return combo(id, allRoutes(), S.route, 'All routes') }
+// searchable dropdown: type a few letters, tap to pick; empty = "all"
+function combo(id, opts, val, allLabel) {
+  COMBO[id] = opts;
+  return `<div class="combo rsel"><input id="${id}" data-combo="${id}" value="${esc(val || '')}" placeholder="${esc(allLabel)}" autocomplete="off" aria-label="${esc(allLabel)}">${val ? `<button class="cx" data-act="combopick" data-id="${id}" data-v="" aria-label="Clear">×</button>` : '<span class="cv">▾</span>'}<div class="res" id="${id}_r"></div></div>`;
+}
+const COMBO = {};
+function comboList(id, q) {
+  const box = document.getElementById(id + '_r'); if (!box) return; q = (q || '').toLowerCase().trim();
+  const ws = q.split(/\s+/).filter(Boolean), hits = (COMBO[id] || []).filter(o => ws.every(w => o.toLowerCase().includes(w))).slice(0, 60);
+  box.innerHTML = `<button data-act="combopick" data-id="${id}" data-v=""><span class="mut">${esc(document.getElementById(id)?.placeholder || 'All')}</span></button>` + hits.map(o => `<button data-act="combopick" data-id="${id}" data-v="${esc(o)}">${esc(o)}</button>`).join('') + (hits.length ? '' : '<p class="mut" style="padding:8px 12px;margin:0">No match</p>');
+  box.classList.add('open');
+}
+function comboPick(id, v) {
+  if (id === 'hroute' || id === 'proute') { S.route = v; lsSet('route', v) }
+  else if (id === 'dvr') S.dv.route = v;
+  render();
+}
 function vHome() {
   const inv = [...pendingBills(today()), ...(S.todayInv || [])].filter(i => !i.x), sales = inv.reduce((s, i) => s + i.total, 0);
   const col = [...pendingPays(), ...(S.pays || [])].filter(p => p.date === today() && p.kind === 'in').reduce((s, p) => s + +p.amount, 0);
@@ -568,7 +586,7 @@ function vDeliv() {
   const sum = rows.reduce((s, i) => s + (i.ds === 'delivered' || i.ds === 'partial' ? i.rcv : 0), 0);
   return `<h1>Deliveries</h1><p class="sub">${D.f === 'todo' ? `${rows.length} bill${rows.length === 1 ? '' : 's'} to deliver` : `${rows.length} bill${rows.length === 1 ? '' : 's'} · collected ${money(sum)}`}</p>
 <div class="seg" style="margin-bottom:10px">${[['todo', 'To deliver'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button class="${D.f === k ? 'on' : ''}" data-act="dvf" data-k="${k}">${l}</button>`).join('')}</div>
-<div class="row" style="margin-bottom:10px;flex-wrap:wrap">${D.f !== 'todo' ? `<input type="date" id="dvd" value="${esc(D.d)}" max="${today()}" style="max-width:180px">` : ''}<select id="dvr" style="max-width:220px"><option value="">All routes</option>${routes.map(r => `<option${D.route === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select><input id="dvq" class="grow" placeholder="Search shop or bill no" value="${esc(D.q)}"></div>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap">${D.f !== 'todo' ? `<input type="date" id="dvd" value="${esc(D.d)}" max="${today()}" style="max-width:180px">` : ''}${combo('dvr', routes, D.route, 'All routes')}<input id="dvq" class="grow" placeholder="Search shop or bill no" value="${esc(D.q)}"></div>
 <div class="dlist">${rows.map(i => `<button class="dcard" data-act="opendeliv" data-id="${i.id}"><span class="trow"><b>${esc(i.no)}</b>${dTag(i)}</span><span class="trow"><span class="dshop">${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>${esc(routeOf(i) || '—')} · ${dmy(i.d)} · ${i.lines.length} items</span>${i.ds === 'delivered' || i.ds === 'partial' ? `<span>${esc(payTxt(i))}</span>` : ''}</span></button>`).join('') || '<p class="empty">Nothing here.</p>'}</div>
 ${isDelivery() ? '<p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button></p>' : ''}`;
 }
@@ -732,7 +750,7 @@ function vDaybook() {
 <div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${isDelivery() ? '' : `<select id="dbdrv" style="max-width:240px">${(drivers.length ? drivers : [S.me]).map(x => `<option value="${esc(x.id)}"${B.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}</div>
 <div class="sheet dbsheet"><div class="dbhead"><b>${esc(S.co.name)}</b><span>DAY BOOK · ${dmy(B.d)}</span></div>
 <div class="grid2"><label class="f">Driver<input value="${esc(staffName(B.drv) || '')}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
-<label class="f">Route<input id="dbr" data-dbf="route" value="${esc(F.route)}" ${lock ? 'disabled' : ''}></label><label class="f">Vehicle<input id="dbv" data-dbf="vehicle" value="${esc(F.vehicle)}" ${lock ? 'disabled' : ''} placeholder="KA29 C 4252"></label></div>
+<label class="f">Route<input id="dbr" data-dbf="route" list="rtl" value="${esc(F.route)}" ${lock ? 'disabled' : ''}><datalist id="rtl">${allRoutes().map(r => `<option value="${esc(r)}">`).join('')}</datalist></label><label class="f">Vehicle<input id="dbv" data-dbf="vehicle" value="${esc(F.vehicle)}" ${lock ? 'disabled' : ''} placeholder="KA29 C 4252"></label></div>
 <div class="dbrows">${row(`Sale · ${C.bills.length} bills${C.returned ? ` (${C.returned} part delivered)` : ''}`, money(C.sale))}
 ${C.prepaid > 0.5 ? row('Already paid at billing', '− ' + money(C.prepaid), 'mut') : ''}
 ${row('Credit', '− ' + money(C.credit))}${C.credits.map(c => `<div class="dbr sub"><span>${esc(c.shop)} · ${esc(c.no)}${c.by ? ' · approved ' + esc(c.by) : ''}</span><span>${money(c.amt)}</span></div>`).join('')}
@@ -746,7 +764,7 @@ ${row('Cash to hand over', money(T.expected), 'big')}</div></div>
 <div class="sheet dbsheet"><h2>Denomination</h2><div class="dbden">${DENOMS.map(d => `<span class="dl">${d} ×</span><input id="dn${d}" data-den="${d}" value="${esc(F.den[d] ?? '')}" inputmode="numeric" placeholder="0" ${lock ? 'disabled' : ''}><b id="dna${d}">${(+F.den[d] || 0) ? num(d * F.den[d]) : ''}</b>`).join('')}</div>
 <div class="dbrows" id="dbtot">${dbTotRows(T)}</div>
 <label class="f" style="margin-top:10px">Note<input id="dbn" data-dbf="note" value="${esc(F.note)}" ${lock ? 'disabled' : ''}></label></div>
-<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:30px">${lock ? '' : `<button class="btn p" data-act="dbsave" id="dbsb">${B.saved ? 'Update day book' : 'Submit day book'}</button>`}<button class="btn" data-act="dbshare">Share on WhatsApp</button>${isOwner() && B.saved && B.saved.status !== 'verified' ? '<button class="btn" data-act="dbverify">✔ Mark verified</button>' : ''}</div>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:30px">${lock ? '' : `<button class="btn p" data-act="dbsave" id="dbsb">${B.saved ? 'Update day book' : 'Submit day book'}</button>`}<button class="btn p" data-act="dbimg">📷 Share as image</button><button class="btn" data-act="dbshare">Share as text</button><button class="btn" data-go="dbhist">History</button>${isOwner() && B.saved && B.saved.status !== 'verified' ? '<button class="btn" data-act="dbverify">✔ Mark verified</button>' : ''}</div>
 ${isOwner() ? '<div class="sheet"><h2>Recent day books</h2><div id="dblist"><p class="mut">Loading…</p></div></div>' : ''}`;
 }
 const dbTotRows = T => `<div class="dbr"><span>Cash counted</span><b>${money(T.counted)}</b></div><div class="dbr"><span>Cash to hand over</span><b>${money(T.expected)}</b></div><div class="dbr big ${Math.abs(T.diff) < 1 ? 'ok' : T.diff < 0 ? 'short' : 'excess'}"><span>${Math.abs(T.diff) < 1 ? 'Matches' : T.diff < 0 ? 'SHORT' : 'EXCESS'}</span><b>${Math.abs(T.diff) < 1 ? '✔' : money(Math.abs(T.diff))}</b></div>`;
@@ -759,7 +777,7 @@ function dbText() {
   const B = S.db, C = B.calc, F = B.form, T = dbTotals();
   const L = [`*${S.co.name} — DAY BOOK*`, `Date: ${dmy(B.d)}`, `Driver: ${staffName(B.drv) || ''}`, `Route master: ${F.master}`, `Route: ${F.route}`, `Vehicle: ${F.vehicle}`, '',
     `Sale (${C.bills.length} bills): ₹${num(C.sale)}`, ...(C.prepaid > 0.5 ? [`Paid at billing: ₹${num(C.prepaid)}`] : []), `Credit: ₹${num(C.credit)}`, ...C.credits.map(c => `  • ${c.shop} ${c.no} ₹${num(c.amt)}${c.by ? ' (ok ' + c.by + ')' : ''}`),
-    `Collection: ₹${num(C.collection)}`, `PhonePe/UPI: ₹${num(C.upi)}`, `Expense: ₹${num(T.expense)}`, ...F.exps.filter(e => +e.amt).map(e => `  • ${e.why || 'Expense'} ₹${num(e.amt)}`), '',
+    `Collection: ₹${num(C.collection)}`, ...C.olds.map(o => `  • ${o.n} ${o.mode} ₹${num(o.amt)}`), `PhonePe/UPI: ₹${num(C.upi)}`, `Expense: ₹${num(T.expense)}`, ...F.exps.filter(e => +e.amt).map(e => `  • ${e.why || 'Expense'} ₹${num(e.amt)}`), '',
     '*Denomination*', ...DENOMS.filter(d => +F.den[d]).map(d => `${d} × ${F.den[d]} = ${num(d * F.den[d])}`), `Cash: ₹${num(T.counted)}`, `PhonePe: ₹${num(C.upi)}`, `*Total: ₹${num(r2(T.counted + C.upi))}*`, '',
     Math.abs(T.diff) < 1 ? 'Cash matches ✔' : `*${T.diff < 0 ? 'SHORT' : 'EXCESS'}: ₹${num(Math.abs(T.diff))}*`, ...(F.note ? ['Note: ' + F.note] : [])];
   return L.join('\n');
@@ -769,7 +787,7 @@ async function saveDaybook() {
   if (!T.counted && T.expected > 0) return toast('Enter the note count first');
   if (!navigator.onLine) return toast('Needs internet to submit');
   const b = $('#dbsb'); b.disabled = true; b.textContent = 'Saving…';
-  const rec = { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
+  const rec = { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
   const first = !B.saved;
   const { data, error } = first ? await sb.from('daybooks').insert(rec).select().single() : await sb.from('daybooks').update(rec).eq('id', B.saved.id).select().single();
   if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
@@ -799,6 +817,54 @@ async function saveOld() {
   if (error) { b.disabled = false; return toast('Not saved: ' + errMsg(error)) }
   toast(`${money(amt)} ${O.mode} from ${c.n} — ledger updated`); closeDlgQuiet(); B.calc = null; S.lastMaster = 0; await loadMaster(true).catch(() => { }); render();
 }
+function dbRecNow() {                 // current screen as a record (same shape as a saved day book)
+  const B = S.db, C = B.calc, F = B.form, T = dbTotals();
+  return { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
+}
+function dbImage(r) {                   // draws the day book like the paper sheet → PNG base64
+  const W = 900, pad = 36, lh = 40, rows = [];
+  const H0 = (l, v) => rows.push({ t: 'kv', l, v }), sub = (l, v) => rows.push({ t: 'sub', l, v }), gap = () => rows.push({ t: 'gap' }), head = l => rows.push({ t: 'head', l });
+  H0('Date', dmy(r.date)); H0('Driver', staffName(r.driver_id) || ''); H0('Route master', r.route_master || ''); H0('Route', r.route || ''); H0('Vehicle', r.vehicle || '');
+  gap(); H0(`Sale (${(r.bills || []).length} bills)`, '₹ ' + num(r.sale)); if (+r.prepaid > 0.5) H0('Paid at billing', '₹ ' + num(r.prepaid));
+  H0('Credit', '₹ ' + num(r.credit)); (r.credits || []).forEach(c => sub(`${c.shop} · ${c.no}${c.by ? ' · ok ' + c.by : ''}`, '₹ ' + num(c.amt)));
+  H0('Collection (old dues)', '₹ ' + num(r.collection)); (r.collections || []).forEach(c => sub(`${c.shop} · ${c.mode}${c.bal != null ? ' · bal now ₹' + num(c.bal) : ''}`, '₹ ' + num(c.amt)));
+  H0('Expense', '₹ ' + num(r.expense)); (r.expenses || []).forEach(e => sub(e.why || 'Expense', '₹ ' + num(e.amt)));
+  H0('PhonePe / UPI', '₹ ' + num(r.upi));
+  gap(); head('DENOMINATION'); DENOMS.forEach(d => { const n = +(r.denoms || {})[d] || 0; if (n) rows.push({ t: 'den', d, n }) });
+  rows.push({ t: 'tot', l: 'Cash', v: '₹ ' + num(r.cash_counted) }); rows.push({ t: 'tot', l: 'PhonePe', v: '₹ ' + num(r.upi) }); rows.push({ t: 'big', l: 'TOTAL', v: '₹ ' + num(r2(+r.cash_counted + +r.upi)) });
+  rows.push({ t: 'res', l: Math.abs(r.diff) < 1 ? 'Cash matches ✔' : (r.diff < 0 ? 'SHORT ₹ ' : 'EXCESS ₹ ') + num(Math.abs(r.diff)), c: Math.abs(r.diff) < 1 ? '#17773a' : r.diff < 0 ? '#c62828' : '#b45309' });
+  if (r.note) sub('Note: ' + r.note, '');
+  const hgt = { kv: lh, sub: 32, gap: 14, head: 46, den: 36, tot: 40, big: 54, res: 60 };
+  const H = 150 + rows.reduce((t, x) => t + hgt[x.t], 0) + 70;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#111'; g.textBaseline = 'middle';
+  const F = (w, z) => `${w} ${z}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+  g.font = F(800, 38); g.textAlign = 'center'; g.fillText(String(S.co.name || '').toUpperCase(), W / 2, 50);
+  g.font = F(600, 22); g.fillText('DAY BOOK · ' + dmy(r.date) + (r.status === 'verified' ? ' · VERIFIED' : ''), W / 2, 92);
+  g.strokeStyle = '#111'; g.lineWidth = 3; g.beginPath(); g.moveTo(pad, 120); g.lineTo(W - pad, 120); g.stroke();
+  let y = 140; g.lineWidth = 1; g.strokeStyle = '#ccc';
+  const line = yy => { g.beginPath(); g.moveTo(pad, yy); g.lineTo(W - pad, yy); g.stroke() };
+  for (const x of rows) {
+    const h = hgt[x.t], cy = y + h / 2; g.textAlign = 'left';
+    if (x.t === 'kv') { g.font = F(500, 24); g.fillStyle = '#444'; g.fillText(x.l, pad, cy); g.font = F(700, 26); g.fillStyle = '#111'; g.textAlign = 'right'; g.fillText(x.v, W - pad, cy); line(y + h) }
+    else if (x.t === 'sub') { g.font = F(400, 20); g.fillStyle = '#555'; const l = x.l.length > 58 ? x.l.slice(0, 57) + '…' : x.l; g.fillText('   • ' + l, pad, cy); g.textAlign = 'right'; g.fillText(x.v, W - pad, cy) }
+    else if (x.t === 'head') { g.font = F(800, 22); g.fillStyle = '#111'; g.fillText(x.l, pad, cy + 4) }
+    else if (x.t === 'den') { g.font = F(600, 24); g.fillStyle = '#111'; g.fillText(`${x.d}  ×  ${x.n}`, pad + 20, cy); g.textAlign = 'right'; g.fillText(num(x.d * x.n), W - pad, cy); line(y + h) }
+    else if (x.t === 'tot') { g.font = F(600, 24); g.fillText(x.l, pad, cy); g.textAlign = 'right'; g.fillText(x.v, W - pad, cy) }
+    else if (x.t === 'big') { g.strokeStyle = '#111'; g.lineWidth = 3; line(y + 4); g.lineWidth = 1; g.strokeStyle = '#ccc'; g.font = F(800, 32); g.fillText(x.l, pad, cy + 4); g.textAlign = 'right'; g.fillText(x.v, W - pad, cy + 4) }
+    else if (x.t === 'res') { g.fillStyle = x.c; g.font = F(800, 30); g.textAlign = 'center'; g.fillText(x.l, W / 2, cy + 6); g.fillStyle = '#111' }
+    y += h;
+  }
+  g.font = F(400, 18); g.fillStyle = '#888'; g.textAlign = 'center'; g.fillText('Adarsh Billing · ' + new Date().toLocaleString('en-IN'), W / 2, H - 30);
+  return cv.toDataURL('image/png').split(',')[1];
+}
+async function shareDbImage(r) {
+  const name = `DayBook-${r.date}-${(staffName(r.driver_id) || 'driver').replace(/[^\w]+/g, '_')}.png`, b64 = dbImage(r);
+  try {
+    if (!NATIVE && navigator.canShare) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); const f = new File([u], name, { type: 'image/png' }); if (navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'Day book' }); return } }
+    await saveFile(name, b64, 'image/png', 'Day book ' + dmy(r.date));
+  } catch (e) { if (!/cancel|abort/i.test(errMsg(e))) toast('Could not share: ' + errMsg(e)) }
+}
 async function shareDaybook() {
   const txt = dbText();
   if (NATIVE) { try { await Share.share({ text: txt, dialogTitle: 'Share day book' }); return } catch { } }
@@ -814,6 +880,32 @@ const OTA_UI = {
 otaReady();
 setTimeout(() => otaCheck(OTA_UI), 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') otaCheck(OTA_UI) });
+
+/* ---------- day book history ---------- */
+async function loadDbHist() {
+  const H = S.dbh ??= { m: today().slice(0, 7), drv: '' };
+  let q = sb.from('daybooks').select('*').gte('date', H.m + '-01').lte('date', monthEnd(H.m)).order('date', { ascending: false }).order('id', { ascending: false });
+  if (isDelivery()) q = q.eq('driver_id', S.me.id); else if (H.drv) q = q.eq('driver_id', H.drv);
+  const { data, error } = await q; if (error) throw error; H.rows = data || [];
+}
+function vDbHist() {
+  const H = S.dbh ??= { m: today().slice(0, 7), drv: '' };
+  if (!H.rows) { loadDbHist().then(() => S.view === 'dbhist' && render(), e => toast('Could not load: ' + errMsg(e))); return '<h1>Day book history</h1><p class="empty">Loading…</p>' }
+  const drivers = Object.values(S.staff || {}).filter(x => x.role === 'delivery' || H.rows.some(r => r.driver_id === x.id));
+  const sum = k => H.rows.reduce((t, r) => t + +r[k], 0), short = H.rows.filter(r => r.diff < -0.5).reduce((t, r) => t + +r.diff, 0);
+  return `<h1>Day book history</h1><p class="sub">${H.rows.length} day books · sale ${money(sum('sale'))} · collection ${money(sum('collection'))}${short ? ` · <span class="due">short ${money(-short)}</span>` : ''}</p>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="month" id="dbhm" value="${esc(H.m)}" style="max-width:190px">${isDelivery() ? '' : `<select id="dbhd" style="max-width:220px"><option value="">All drivers</option>${drivers.map(x => `<option value="${esc(x.id)}"${H.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}<button class="btn" data-go="daybook">Today's day book</button></div>
+<div class="dlist">${H.rows.map(r => `<div class="dcard" style="cursor:default"><span class="trow"><b>${dmy(r.date)} · ${esc(staffName(r.driver_id) || '')}</b><span class="dtag ${r.status === 'verified' ? 'dd' : 'dp'}">${r.status === 'verified' ? 'Verified' : 'Submitted'}</span></span>
+<span class="trow mut"><span>${esc(r.route || '—')}${r.vehicle ? ' · ' + esc(r.vehicle) : ''}</span><span>${(r.bills || []).length} bills</span></span>
+<span class="trow"><span>Sale <b>${money(r.sale)}</b> · Credit ${money(r.credit)} · Coll. ${money(r.collection)} · UPI ${money(r.upi)}</span><b class="${Math.abs(r.diff) < 1 ? '' : r.diff < 0 ? 'due' : ''}">${Math.abs(r.diff) < 1 ? '✔ matches' : (r.diff < 0 ? 'Short ' : 'Excess ') + money(Math.abs(r.diff))}</b></span>
+<span class="row" style="gap:8px;margin-top:6px"><button class="btn sm" data-act="dbhopen" data-id="${r.id}">View</button><button class="btn sm p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button></span></div>`).join('') || '<p class="empty">No day books this month.</p>'}</div>`;
+}
+function openDbHist(id) {
+  const r = (S.dbh?.rows || []).find(x => String(x.id) === String(id)); if (!r) return;
+  const src = 'data:image/png;base64,' + dbImage(r);
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Day book ${dmy(r.date)}</h2><button class="btn sm" data-act="close">Close</button></div><img src="${src}" alt="Day book" style="width:100%;border:1px solid var(--line);border-radius:8px"><div class="row" style="gap:8px;margin-top:10px">${isOwner() && r.status !== 'verified' ? `<button class="btn" data-act="dbhverify" data-id="${r.id}">✔ Mark verified</button>` : ''}<button class="btn p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button></div>`;
+  dlg.hidden = false;
+}
 
 /* ---------- invoice view / pdf ---------- */
 function loadQty(l) {                     // line quantity for the loader: base units + boxes
@@ -1320,10 +1412,11 @@ async function doMerge() {
 
 /* ---------- more, company, staff ---------- */
 function vMore() {
-  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button> ${NATIVE ? `<button class="btn" data-act="otacheck">Check for updates (1.${appBuild || '?'})</button>` : ''}</p>`;
+  if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button><button class="card" data-go="dbhist"><b>Day book history</b><span>Your past day books</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button> ${NATIVE ? `<button class="btn" data-act="otacheck">Check for updates (1.${appBuild || '?'})</button>` : ''}</p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
 <button class="card" data-go="audit"><b>Stock audit</b><span>Daily category count, Mon–Sat. Records boxes and packets — does not change stock</span></button>
 <button class="card" data-go="daybook"><b>Day book</b><span>End-of-day sheet per delivery person: sale, credit, UPI, expenses, cash count</span></button>
+<button class="card" data-go="dbhist"><b>Day book history</b><span>All past day books by month and driver — view, verify, share as image</span></button>
 <button class="card" data-go="deliv"><b>Deliveries</b><span>Delivered, part delivered, came back; cash/UPI/credit collected</span></button>
 <button class="card" data-go="payments"><b>Payments</b><span>Money received from shops and paid to suppliers</span></button>
 <button class="card" data-go="purchases"><b>Purchases</b><span>Supplier bills — adds stock</span></button>
@@ -1357,10 +1450,13 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', dbhist: 'Day book history', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, dbhist: vDbHist, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
+document.addEventListener('focusin', e => { const t = e.target; if (t.dataset?.combo) { t.select?.(); comboList(t.dataset.combo, '') } });
+document.addEventListener('pointerdown', e => { if (!e.target.closest?.('.combo')) document.querySelectorAll('.combo .res.open').forEach(r => r.classList.remove('open')) });
+document.addEventListener('keydown', e => { const t = e.target; if (!t.dataset?.combo) return; if (e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('#' + t.dataset.combo + '_r button:nth-child(2)'); if (b) b.click() } if (e.key === 'Escape') { t.blur(); document.getElementById(t.dataset.combo + '_r')?.classList.remove('open') } });
 document.addEventListener('click', async e => {
   const g = e.target.closest('[data-go]'); if (g) { if (!dlg.hidden && dlg.contains(g)) closeDlgQuiet(); go(g.dataset.go); return }
   const b = e.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, ds = b.dataset;
@@ -1397,6 +1493,10 @@ document.addEventListener('click', async e => {
     case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
     case 'dbsave': return saveDaybook();
     case 'dbshare': return shareDaybook();
+    case 'dbimg': return shareDbImage(dbRecNow());
+    case 'dbhimg': { const r = (S.dbh?.rows || []).find(x => String(x.id) === ds.id); if (r) return shareDbImage(r); return }
+    case 'dbhopen': return openDbHist(ds.id);
+    case 'dbhverify': { const { error } = await sb.from('daybooks').update({ status: 'verified', verified_by: S.me.id, verified_at: new Date().toISOString() }).eq('id', ds.id); if (error) return toast('Not saved: ' + errMsg(error)); closeDlgQuiet(); S.dbh.rows = null; toast('Verified'); render(); return }
     case 'dbold': return oldDueDlg();
     case 'odunpick': S.od.cid = ''; drawOld(); return;
     case 'odmode': S.od.mode = ds.k; drawOld(); return;
@@ -1414,6 +1514,7 @@ document.addEventListener('click', async e => {
     case 'otaapply': $('#otabar')?.remove(); toast('Restarting…'); return S.otaApply?.();
     case 'otalater': $('#otabar')?.remove(); return;
     case 'otacheck': return otaCheck(OTA_UI, true);
+    case 'combopick': { const el = document.getElementById(ds.id + '_r'); el?.classList.remove('open'); return comboPick(ds.id, ds.v) }
     case 'iselmode': S.isel = S.isel ? null : {}; render(); return;
     case 'ishowdel': S.ishow = S.ishow === 'deleted' ? '' : 'deleted'; S.isel = S.isel ? {} : null; render(); return;
     case 'arrange': return arrangeDlg();
@@ -1477,6 +1578,7 @@ document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
+  if (ds.combo) { comboList(ds.combo, t.value); return }
   if (ds.li != null && ds.lf === 'u') return;
   if (ds.aud && S.au) { const A = S.au; (A.draft[ds.aud] ??= {})[ds.u] = t.value; lsSet(A.draftKey, A.draft); const it = S.items[ds.aud], c = A.draft[ds.aud], base = audUnits(it).reduce((s2, x) => s2 + (+c[x.u] || 0) * x.f, 0), has = Object.values(c).some(v => v !== ''); const el = document.getElementById('ab_' + ds.aud); if (el) el.innerHTML = has ? '= ' + num(base) + ' ' + esc(it.u) + (isOwner() ? ` · system ${num(it.st)}${Math.abs(base - it.st) > 0.001 ? ` <span class="${base < it.st ? 'due' : 'neg'}">(${base - it.st > 0 ? '+' : ''}${num(r2(base - it.st))})</span>` : ' ✔'}` : '') : ''; t.closest('.arow')?.classList.toggle('has', has); const sb2 = $('.cartbar .cbsum b'); if (sb2) { const n = document.querySelectorAll('.arow.has').length; sb2.textContent = n + ' / ' + document.querySelectorAll('.arow').length + ' counted' } return }
   if (ds.od && S.od) { S.od[ds.od] = t.value; return }
@@ -1509,6 +1611,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'bulkact' && t.value) { const a = t.value; t.value = ''; runBulk(a) }
   else if (t.id === 'audother' && t.value) { S.au.cat = t.value; render() }
   else if (t.dataset.aplan != null) { const plan = { ...(S.co.audit_plan || {}) }; if (t.value) plan[t.dataset.aplan] = +t.value; else delete plan[t.dataset.aplan]; sb.from('company').update({ audit_plan: plan }).eq('id', 1).then(({ error }) => { if (error) return toast('Not saved: ' + errMsg(error)); S.co.audit_plan = plan; toast('Plan saved'); render() }) }
+  else if (t.id === 'dbhm' && t.value) { S.dbh.m = t.value; S.dbh.rows = null; render() }
+  else if (t.id === 'dbhd') { S.dbh.drv = t.value; S.dbh.rows = null; render() }
   else if (t.id === 'dbd' && t.value) { S.db.d = t.value; S.db.calc = null; render() }
   else if (t.id === 'dbdrv') { S.db.drv = t.value; S.db.calc = null; render() }
   else if (t.id === 'dvd' && t.value) { S.dv.d = t.value; S.dv.rows = null; render() }
