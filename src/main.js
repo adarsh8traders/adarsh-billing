@@ -733,10 +733,11 @@ async function loadDaybook() {
   let qp = sb.from('payments').select('*').eq('date', B.d).eq('kind', 'in');
   if (!day) { qi = qi.in('d_by', B.drvs); qp = qp.in('created_by', B.drvs) }
   const cashAcc = acctBy('cash')?.id;
-  const [inv, pay, saved, ex, mv] = await Promise.all([qi, qp,
+  const [inv, pay, saved, ex, mv, ob] = await Promise.all([qi, qp,
     sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).eq('scope', day ? 'day' : 'driver').maybeSingle(),
     day ? sb.from('expenses').select('*').eq('date', B.d) : Promise.resolve({ data: [] }),
-    day ? sb.from('money_moves').select('*').eq('date', B.d) : Promise.resolve({ data: [] })]);
+    day ? sb.from('money_moves').select('*').eq('date', B.d) : Promise.resolve({ data: [] }),
+    day ? sb.rpc('account_balances', { p_on: addDays(B.d, -1) }) : Promise.resolve({ data: [] })]);
   if (inv.error) throw inv.error; if (pay.error) throw pay.error;
   const bills = (inv.data || []).map(mInv).filter(i => day || !isCounterName(i.cn)), ids = new Set(bills.map(i => String(i.id))), P = (pay.data || []).filter(x => day || !isCounterName(x.party_name));
   const onBill = P.filter(x => ids.has(String(x.invoice_id))), old = P.filter(x => !ids.has(String(x.invoice_id)));
@@ -749,8 +750,10 @@ async function loadDaybook() {
   const masters = [...new Set(bills.map(i => staffName(i.by)).filter(Boolean))];
   const sv = saved.data;
   const autoExps = (ex.data || []).filter(e => !cashAcc || e.account_id === cashAcc || (!e.account_id && /cash/i.test(e.mode))).map(e => ({ why: e.category + (e.note ? ' · ' + e.note : ''), amt: +e.amount, auto: 1 }));
+  const openCash = day ? r2(+((ob.data || []).find(x => x.id === cashAcc)?.balance || 0)) : 0;
+  const depList = (mv.data || []).filter(m => m.from_account === cashAcc || m.to_account === cashAcc).map(m => ({ out: m.from_account === cashAcc, amt: +m.amount, txt: (m.from_account === cashAcc ? 'to ' + acctName(m.to_account) : 'from ' + acctName(m.from_account)) + (m.note ? ' · ' + m.note : '') + ' · ' + new Date(m.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) + ' · ' + (staffName(m.created_by) || '') }));
   const M = mv.data || [], deposits = r2(M.filter(m => m.from_account === cashAcc).reduce((t, m) => t + +m.amount, 0) - M.filter(m => m.to_account === cashAcc).reduce((t, m) => t + +m.amount, 0));
-  B.calc = { autoExps, deposits, staffSplit: day ? Object.entries(bills.reduce((o, i) => { const k = staffName(i.dBy || i.by) || '—'; (o[k] ??= { n: 0, s: 0 }); o[k].n++; o[k].s += i.total; return o }, {})) : [], bills, sale, credit, credits, prepaid, collection: sum(old), olds: old.map(x => ({ n: x.party_name, amt: +x.amount, mode: x.mode, cid: String(x.customer_id || '') })), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
+  B.calc = { openCash, depList, autoExps, deposits, staffSplit: day ? Object.entries(bills.reduce((o, i) => { const k = staffName(i.dBy || i.by) || '—'; (o[k] ??= { n: 0, s: 0 }); o[k].n++; o[k].s += i.total; return o }, {})) : [], bills, sale, credit, credits, prepaid, collection: sum(old), olds: old.map(x => ({ n: x.party_name, amt: +x.amount, mode: x.mode, cid: String(x.customer_id || '') })), upi: sum(P, 'UPI'), cashIn: r2(P.filter(x => cashAcc && x.account_id ? x.account_id === cashAcc : /^cash/i.test(x.mode || 'Cash')).reduce((t, x) => t + +x.amount, 0)), returned: bills.filter(i => i.ds === 'partial').length };
   const key = B.drvs.join(',') + '|' + B.d + '|' + (B.scope || ''); if (B.form && B.fkey === key && !sv) { B.saved = null; return } B.fkey = key;
   B.form = sv ? { route: sv.route || '', vehicle: sv.vehicle || '', master: sv.route_master || '', exps: (sv.expenses || []).filter(e => !e.auto), den: sv.denoms || {}, note: sv.note || '' } : { route: routes.join(', '), vehicle: vehs.join(', '), master: masters.join(', '), exps: [], den: {}, note: '' };
   B.saved = sv || null;
@@ -758,7 +761,7 @@ async function loadDaybook() {
 function dbTotals() {
   const B = S.db, C = B.calc, F = B.form;
   const expense = r2(F.exps.reduce((t, e) => t + (+e.amt || 0), 0) + (C.autoExps || []).reduce((t, e) => t + e.amt, 0));
-  const expected = r2(C.cashIn - expense - (C.deposits || 0));
+  const expected = r2((C.openCash || 0) + C.cashIn - expense - (C.deposits || 0));
   const counted = DENOMS.reduce((t, d) => t + d * (+F.den[d] || 0), 0);
   return { expense, expected, counted, diff: r2(counted - expected) };
 }
@@ -784,7 +787,8 @@ ${row('PhonePe / UPI', '− ' + money(C.upi))}
 ${row('Expense', '− ' + money(T.expense))}${(C.autoExps || []).map(e => `<div class="dbr sub"><span>${esc(e.why)} (entered)</span><span>${money(e.amt)}</span></div>`).join('')}
 <div id="dbexps">${F.exps.map((e, k) => `<div class="dbexp"><input data-dbe="${k}" data-k="why" value="${esc(e.why || '')}" placeholder="Lunch, diesel…" ${lock ? 'disabled' : ''}><input data-dbe="${k}" data-k="amt" value="${esc(e.amt || '')}" inputmode="decimal" placeholder="₹" ${lock ? 'disabled' : ''}>${lock ? '' : `<button class="x" data-act="dbexdel" data-i="${k}" aria-label="Remove">×</button>`}</div>`).join('')}</div>
 ${lock || B.saved ? '' : '<button class="btn sm" data-act="dbexadd" style="margin:4px 0 8px">+ Add expense</button>'}
-${C.deposits ? row(C.deposits > 0 ? 'Deposited to bank' : 'Withdrawn from bank', (C.deposits > 0 ? '− ' : '+ ') + money(Math.abs(C.deposits))) : ''}
+${day ? row('Cash in hand at start of day', '+ ' + money(C.openCash)) + row('Cash received today', '+ ' + money(C.cashIn)) : ''}
+${C.deposits ? row(C.deposits > 0 ? 'Deposited to bank' : 'Withdrawn from bank', (C.deposits > 0 ? '− ' : '+ ') + money(Math.abs(C.deposits))) + (C.depList || []).map(d => `<div class="dbr sub"><span>${d.out ? 'Deposit' : 'Withdrawal'} ${esc(d.txt)}</span><span>${money(d.amt)}</span></div>`).join('') : ''}
 ${row(day ? 'Cash in hand should be' : 'Cash to hand over', money(T.expected), 'big')}</div></div>
 <div class="sheet dbsheet"><h2>Denomination</h2><div class="dbden">${DENOMS.map(d => `<span class="dl">${d} ×</span><input id="dn${d}" data-den="${d}" value="${esc(F.den[d] ?? '')}" inputmode="numeric" placeholder="0" ${lock ? 'disabled' : ''}><b id="dna${d}">${(+F.den[d] || 0) ? num(d * F.den[d]) : ''}</b>`).join('')}</div>
 <div class="dbrows" id="dbtot">${dbTotRows(T)}</div>
@@ -812,7 +816,7 @@ async function saveDaybook() {
   if (!T.counted && T.expected > 0) return toast('Enter the note count first');
   if (!navigator.onLine) return toast('Needs internet to submit');
   const b = $('#dbsb'); b.disabled = true; b.textContent = 'Saving…';
-  const rec = { scope: B.scope === 'day' ? 'day' : 'driver', deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
+  const rec = { scope: B.scope === 'day' ? 'day' : 'driver', open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
   const first = !B.saved;
   const { data, error } = first ? await sb.from('daybooks').insert(rec).select().single() : await sb.from('daybooks').update(rec).eq('id', B.saved.id).select().single();
   if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
@@ -844,7 +848,7 @@ async function saveOld() {
 }
 function dbRecNow() {                 // current screen as a record (same shape as a saved day book)
   const B = S.db, C = B.calc, F = B.form, T = dbTotals();
-  return { scope: B.scope === 'day' ? 'day' : 'driver', deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
+  return { scope: B.scope === 'day' ? 'day' : 'driver', open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
 }
 function dbImage(r) {                   // draws the day book like the paper sheet → PNG base64
   const W = 900, pad = 36, lh = 40, rows = [];
@@ -854,10 +858,12 @@ function dbImage(r) {                   // draws the day book like the paper she
   H0('Credit', '₹ ' + num(r.credit)); (r.credits || []).forEach(c => sub(`${c.shop} · ${c.no}${c.by ? ' · ok ' + c.by : ''}`, '₹ ' + num(c.amt)));
   H0('Collection (old dues)', '₹ ' + num(r.collection)); (r.collections || []).forEach(c => sub(`${c.shop} · ${c.mode}${c.bal != null ? ' · bal now ₹' + num(c.bal) : ''}`, '₹ ' + num(c.amt)));
   H0('Expense', '₹ ' + num(r.expense)); (r.expenses || []).forEach(e => sub(e.why || 'Expense', '₹ ' + num(e.amt)));
+  if (r.scope === 'day') H0('Cash at start of day', '₹ ' + num(r.open_cash || 0));
   if (+r.deposits) H0(+r.deposits > 0 ? 'Deposited to bank' : 'Withdrawn from bank', '₹ ' + num(Math.abs(r.deposits)));
   H0('PhonePe / UPI', '₹ ' + num(r.upi));
   gap(); head('DENOMINATION'); DENOMS.forEach(d => { const n = +(r.denoms || {})[d] || 0; if (n) rows.push({ t: 'den', d, n }) });
-  rows.push({ t: 'tot', l: 'Cash', v: '₹ ' + num(r.cash_counted) }); rows.push({ t: 'tot', l: 'PhonePe', v: '₹ ' + num(r.upi) }); rows.push({ t: 'big', l: 'TOTAL', v: '₹ ' + num(r2(+r.cash_counted + +r.upi)) });
+  rows.push({ t: 'tot', l: r.scope === 'day' ? 'Cash in hand should be' : 'Cash to hand over', v: '₹ ' + num(r.cash_expected) });
+  rows.push({ t: 'tot', l: 'Cash counted', v: '₹ ' + num(r.cash_counted) }); rows.push({ t: 'tot', l: 'PhonePe', v: '₹ ' + num(r.upi) }); rows.push({ t: 'big', l: 'TOTAL', v: '₹ ' + num(r2(+r.cash_counted + +r.upi)) });
   rows.push({ t: 'res', l: Math.abs(r.diff) < 1 ? 'Cash matches ✔' : (r.diff < 0 ? 'SHORT ₹ ' : 'EXCESS ₹ ') + num(Math.abs(r.diff)), c: Math.abs(r.diff) < 1 ? '#17773a' : r.diff < 0 ? '#c62828' : '#b45309' });
   if (r.note) sub('Note: ' + r.note, '');
   const hgt = { kv: lh, sub: 32, gap: 14, head: 46, den: 36, tot: 40, big: 54, res: 60 };
