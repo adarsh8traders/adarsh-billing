@@ -7,8 +7,12 @@ import { thermalHTML, printHTML } from './thermal.js';
 import { startTracking, stopTracking, lastFix, flush as flushGps } from './track.js';
 import { otaReady, otaCheck, appBuild } from './ota.js';
 
-const SUPABASE_URL = 'https://nyuenbvsssujfyrrkdkc.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_NiU6KcLWoSEhOd6s5Bkxnw_JJeV5RwC';
+const CLOUD = { url: 'https://nyuenbvsssujfyrrkdkc.supabase.co', key: 'sb_publishable_NiU6KcLWoSEhOd6s5Bkxnw_JJeV5RwC' };
+// Disaster recovery: when the owner's backup PC is switched on, this device can point at it instead of the cloud.
+const SRV = (() => { try { const o = JSON.parse(localStorage.getItem('ab_srv') || 'null'); if (o && /^https?:\/\//.test(o.url) && o.key) return o } catch (e) { } return CLOUD })();
+const ON_DR = SRV !== CLOUD;
+const SUPABASE_URL = SRV.url;
+const SUPABASE_KEY = SRV.key;
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const NATIVE = Capacitor.isNativePlatform();
 
@@ -205,7 +209,7 @@ function vAuth() {
   if (S.authView === 'setup') return `<div class="login"><h1>Set up owner account</h1><p class="sub">One time only. Use the setup code Claude gave you.</p>
 <form id="setupf" class="sheet" style="display:grid;gap:12px"><label class="f">Your name<input name="name" required autocomplete="name"></label><label class="f">Mobile number<input name="mobile" inputmode="numeric" required autocomplete="tel"></label><label class="f">Choose a password (6+ characters)<input name="password" type="password" minlength="6" required autocomplete="new-password"></label><label class="f">Setup code<input name="code" required style="text-transform:uppercase"></label><button class="btn p">Create owner account</button><p class="err" id="aerr"></p><button type="button" class="linkbtn" data-act="authv" data-k="login">Back to login</button></form></div>`;
   return `<div class="login"><h1>Adarsh Billing</h1><p class="sub">Log in with your mobile number.</p>
-<form id="loginf" class="sheet" style="display:grid;gap:12px"><label class="f">Mobile number<input name="mobile" inputmode="numeric" required autocomplete="username"></label><label class="f">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn p" id="loginb">Log in</button><p class="err" id="aerr"></p><button type="button" class="linkbtn" data-act="authv" data-k="setup">First time? Set up the owner account</button></form></div>`;
+<form id="loginf" class="sheet" style="display:grid;gap:12px"><label class="f">Mobile number<input name="mobile" inputmode="numeric" required autocomplete="username"></label><label class="f">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn p" id="loginb">Log in</button><p class="err" id="aerr"></p><button type="button" class="linkbtn" data-act="authv" data-k="setup">First time? Set up the owner account</button><button type="button" class="linkbtn" data-act="srvcheck">${ON_DR ? 'On BACKUP server · check' : 'Server: main · check for backup'}</button></form></div>`;
 }
 async function afterLogin() {
   let { data: me, error } = await sb.from('staff').select('*').eq('id', S.session.user.id).maybeSingle();
@@ -925,6 +929,28 @@ const OTA_UI = {
 };
 otaReady();
 setTimeout(() => otaCheck(OTA_UI), 4000);
+/* ---------- backup server (DR) switch ---------- */
+function useServer(o) {                     // o = {url,key} for the backup PC, or null for the cloud
+  try { o ? localStorage.setItem('ab_srv', JSON.stringify({ url: o.url.replace(/\/+$/, ''), key: o.key })) : localStorage.removeItem('ab_srv') } catch (e) { }
+  try { if (S.session) lsSet('pool_' + uid(), []) } catch (e) { }   // reserved bill numbers belong to the old server
+  location.reload();
+}
+async function checkServer(manual) {        // reads server.json published with the web app (GitHub Pages)
+  try {
+    const base = NATIVE ? 'https://adarsh8traders.github.io/adarsh-billing/' : './';
+    const r = await fetch(base + 'server.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.mode === 'dr' && j.url && j.key) {
+      if (ON_DR && SRV.url === j.url.replace(/\/+$/, '')) { if (manual) toast('Already on the backup server'); return }
+      if (confirm('⚠ Main server is down. The BACKUP server is switched on.\n\nSwitch this ' + (NATIVE ? 'phone' : 'computer') + ' to the backup server now?\n(You will need to log in again.)')) useServer(j);
+    } else if (ON_DR) {
+      if (confirm('✅ The main cloud server is back.\n\nSwitch back to the main server now?')) useServer(null);
+    } else if (manual) toast('Main server is in use (no backup switched on)');
+  } catch (e) { if (manual) toast('Could not check: ' + errMsg(e)) }
+}
+setTimeout(() => checkServer(false), 2500);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkServer(false) });
+if (ON_DR) document.body.insertAdjacentHTML('afterbegin', '<div id="drbar" style="position:sticky;top:0;z-index:99;background:#b42318;color:#fff;text-align:center;font-weight:700;padding:6px;font-size:14px">BACKUP SERVER (DR) — <a href="#" data-act="srvcloud" style="color:#fff;text-decoration:underline">switch to main</a></div>');
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') otaCheck(OTA_UI) });
 
 /* ---------- banking ---------- */
@@ -1682,6 +1708,8 @@ document.addEventListener('click', async e => {
     case 'otaapply': $('#otabar')?.remove(); toast('Restarting…'); return S.otaApply?.();
     case 'otalater': $('#otabar')?.remove(); return;
     case 'otacheck': return otaCheck(OTA_UI, true);
+    case 'srvcheck': return checkServer(true);
+    case 'srvcloud': e.preventDefault(); if (confirm('Switch back to the main cloud server?')) useServer(null); return;
     case 'combopick': { const el = document.getElementById(ds.id + '_r'); el?.classList.remove('open'); return comboPick(ds.id, ds.v) }
     case 'bkacc': S.bk.acc = ds.id; render(); return;
     case 'bkmove': return moveDlg(ds.k);
