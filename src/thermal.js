@@ -72,7 +72,7 @@ ${co.terms ? `<hr><div class="s">${esc(co.terms)}</div>` : ''}
 </body></html>`;
 }
 
-export function printHTML(html) {
+export function printHTML(html, multi) {
   const f = document.createElement('iframe');
   f.setAttribute('aria-hidden', 'true');
   f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
@@ -81,7 +81,8 @@ export function printHTML(html) {
   const go = () => {
     try {
       // fit the page length to the bill so the roll doesn't feed blank paper
-      const mm = Math.ceil(d.documentElement.scrollHeight * 25.4 / 96) + 4;
+      const pgs = multi ? [...d.querySelectorAll('.pg')] : []; const hpx = pgs.length ? Math.max(...pgs.map(p => p.scrollHeight)) : d.documentElement.scrollHeight;
+      const mm = Math.ceil(hpx * 25.4 / 96) + 4;
       const st = d.createElement('style'); st.textContent = `@page{size:80mm ${Math.max(60, mm)}mm;margin:0}`; d.head.appendChild(st);
       f.contentWindow.focus(); f.contentWindow.print();
     } finally { setTimeout(() => f.remove(), 3000) }

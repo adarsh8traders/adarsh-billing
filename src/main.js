@@ -1095,11 +1095,42 @@ function ask(msg, yes) {
 }
 
 /* ---------- bills list ---------- */
+function billsShown() {
+  const all = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null; if (!all) return null;
+  const q = (S.q.bills || '').toLowerCase(), F = S.bf ??= { by: '', nd: false };
+  return all.filter(i => (!F.by || String(i.by) === F.by) && (!F.nd || (!i.x && ['pending', 'undelivered'].includes(i.ds || 'pending') && !isCounterName(i.cn))) && (!q || (i.cn + ' ' + i.no + ' ' + staffName(i.by) + ' ' + (S.cust[i.cid]?.r || '')).toLowerCase().includes(q)));
+}
 function vBills() {
-  const inv = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null, live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0), q = (S.q.bills || '').toLowerCase();
+  const all = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null, F = S.bf ??= { by: '', nd: false };
+  const inv = billsShown(), live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0);
+  const byCnt = {}; (all || []).filter(i => !i.x).forEach(i => byCnt[i.by] = (byCnt[i.by] || 0) + 1);
   return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'} · ${money(tot)}${rc ? ' · received ' + money(rc) : ''}</p>
-<div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no. or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
-${inv ? (inv.length ? '<div class="tcards">' + inv.filter(i => !q || (i.cn + ' ' + i.no + ' ' + staffName(i.by)).toLowerCase().includes(q)).map(cardInv).join('') + '</div>' : '<p class="empty">No bills on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}`
+<div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no., route or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
+<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px"><select id="bfby" style="max-width:230px"><option value="">All staff</option>${Object.entries(byCnt).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<option value="${esc(id)}"${F.by === id ? ' selected' : ''}>${esc(staffName(id) || 'Unknown')} · ${n} bills</option>`).join('')}</select>
+<label class="row mut" style="gap:6px"><input type="checkbox" id="bfnd" ${F.nd ? 'checked' : ''} style="width:20px;min-height:20px"> Only not delivered (route)</label><span class="grow"></span>
+${live.length ? `<button class="btn p" data-act="printall">🖨 Print ${live.length} bill${live.length === 1 ? '' : 's'} + load sheet</button>` : ''}</div>
+${inv ? (inv.length ? '<div class="tcards">' + inv.map(cardInv).join('') + '</div>' : '<p class="empty">No bills' + (F.by || F.nd ? ' for this filter' : '') + ' on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}`
+}
+function loadSheetHTML(list) {          // one page: what to load for these bills
+  const it = {}; list.forEach(i => i.lines.forEach(l => { const x = loadQty(l), k = l.iid || l.item_id; const o = it[k] ??= { n: l.n, bu: x.bu, base: 0, bxu: x.bxu, f: x.box != null && x.base ? x.base / x.box : 0 }; o.base += x.base }));
+  const rows = Object.values(it).sort((a, b) => a.n.localeCompare(b.n)), F = S.bf || {};
+  const boxes = rows.reduce((t, o) => t + (o.f ? o.base / o.f : 0), 0);
+  return `<div class="hd"><b>LOAD SHEET</b><br>${esc(S.co.name)} · ${dmy(S.day)}<br>${F.by ? 'Billed by ' + esc(staffName(F.by)) + ' · ' : ''}${list.length} bills · ₹${num(list.reduce((t, i) => t + i.total, 0))}</div>
+<table><thead><tr><th style="text-align:left">Item</th><th>Box</th><th>Qty</th></tr></thead><tbody>${rows.map(o => `<tr><td>${esc(o.n)}</td><td class="n b">${o.f ? String(Math.round(o.base / o.f * 100) / 100) + ' ' + esc(o.bxu) : ''}</td><td class="n">${num(r2(o.base))} ${esc(o.bu)}</td></tr>`).join('')}</tbody></table>
+<div class="row b"><span>Total boxes</span><span>${String(Math.round(boxes * 100) / 100)}</span></div><hr>
+<table><thead><tr><th style="text-align:left">Bill · Shop</th><th>Route</th><th>₹</th></tr></thead><tbody>${list.map(i => `<tr><td>${esc(i.no)} · ${esc(i.cn)}</td><td>${esc(S.cust[i.cid]?.r || '')}</td><td class="n">${num(i.total)}</td></tr>`).join('')}</tbody></table>`;
+}
+function printAll() {
+  const list = (billsShown() || []).filter(i => !i.x).sort((a, b) => (S.cust[a.cid]?.r || '').localeCompare(S.cust[b.cid]?.r || '') || (a.seq || 0) - (b.seq || 0));
+  if (!list.length) return toast('No bills to print');
+  try {
+    const docs = list.map(i => thermalHTML(i, S.co, { load: loadQty, by: staffName(i.by), route: S.cust[i.cid]?.r || '', words: words(i.total) }));
+    const style = (docs[0].match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
+    const body = d => (d.match(/<body[^>]*>([\s\S]*)<\/body>/) || [])[1] || '';
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bills ${dmy(S.day)}</title><style>${style}
+.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto}.hd{text-align:center;margin-bottom:6px}.ls td,.ls th{font-size:12px;font-weight:400;padding:2px 0;vertical-align:top}.ls td.b{font-weight:700}.ls table{width:100%;border-collapse:collapse}.ls tr{border-bottom:1px dotted #999}</style></head><body><div class="pg ls">${loadSheetHTML(list)}</div>${docs.map(d => `<div class="pg">${body(d)}</div>`).join('')}</body></html>`;
+    printHTML(html, true);
+  } catch (e) { toast('Could not print: ' + errMsg(e)) }
 }
 
 /* ---------- parties ---------- */
@@ -1624,6 +1655,7 @@ document.addEventListener('click', async e => {
     case 'bkmove': return moveDlg(ds.k);
     case 'bkfixpay': return fixPayAcct(ds.id);
     case 'bkdelmove': { if (!await ask('Delete this entry?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('money_moves').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); S.bk.bal = null; render(); return }
+    case 'printall': return printAll();
     case 'iselmode': S.isel = S.isel ? null : {}; render(); return;
     case 'ishowdel': S.ishow = S.ishow === 'deleted' ? '' : 'deleted'; S.isel = S.isel ? {} : null; render(); return;
     case 'arrange': return arrangeDlg();
@@ -1723,6 +1755,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'pmode' && $('#pacc')) { const c = (S._payK === 'out' ? S.sup : S.cust)[S._payP] || {}; $('#pacc').value = defAcct(t.value, c.n, S._payK || 'in') }
   else if (t.id === 'bkmore' && t.value) { const v = t.value; t.value = ''; if (v === 'opening') openingDlg(); else moveDlg(v) }
   else if ((t.id === 'bkf' || t.id === 'bkt') && t.value) { S.bk[t.id === 'bkf' ? 'from' : 'to'] = t.value; S.bk.bal = null; render() }
+  else if (t.id === 'bfby') { S.bf.by = t.value; render() }
+  else if (t.id === 'bfnd') { S.bf.nd = t.checked; render() }
   else if (t.id === 'dbhm' && t.value) { S.dbh.m = t.value; S.dbh.rows = null; render() }
   else if (t.id === 'dbhd') { S.dbh.drv = t.value; S.dbh.rows = null; render() }
   else if (t.id === 'dbd' && t.value) { S.db.d = t.value; S.db.calc = null; render() }
