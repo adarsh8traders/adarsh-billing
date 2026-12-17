@@ -191,7 +191,7 @@ function render() {
   if (!S.co.imported_at && isOwner()) { main.innerHTML = vImport(); return }
   if (isDelivery() && !DELIV_OK.includes(S.view)) S.view = 'deliv';
   const v = VIEWS[S.view] ? S.view : 'home';
-  main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${whoBadge()}</div>` : '') + VIEWS[v]();
+  main.innerHTML = (v === 'home' ? '' : `<div class="topbar"><button class="tback" data-act="back" aria-label="Back"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><span class="tt">${esc(TITLES[v] || '')}</span>${netPill()}${whoBadge()}</div>`) + (S.me ? `<div class="whotop">${!isDelivery() ? '<button class="btn sm p dayend" data-act="dayend">🌙 Day end</button>' : ''}${whoBadge()}</div>` : '') + VIEWS[v]();
   if (S.view === 'bill' || S.view === 'purchase' || S.view === 'cart') updTotals();
   if (S.view === 'track') drawTrackMap().catch(() => { });
   if (S.view === 'home') auditPopup();
@@ -718,12 +718,17 @@ const DENOMS = [500, 200, 100, 50, 20, 10, 5, 2, 1];
 const expCat = r => /diesel|petrol|fuel/i.test(r) ? 'Fuel' : /lunch|tea|food|snack|water/i.test(r) ? 'Tea & food' : /hamali|load|unload/i.test(r) ? 'Loading / hamali' : /repair|puncture|tyre|vehicle/i.test(r) ? 'Vehicle repair' : 'Other';
 async function loadDaybook() {
   const B = S.db ??= { d: today() }; const drivers = Object.values(S.staff || {}).filter(x => x.active && x.role === 'delivery');
-  if (isDelivery()) B.drv = S.me.id; else if (!B.drv) B.drv = drivers[0]?.id || S.me.id;
+  const day = B.scope === 'day';
+  if (day) B.drv = S.me.id; else if (isDelivery()) B.drv = S.me.id; else if (!B.drv) B.drv = drivers[0]?.id || S.me.id;
   const [a, b] = dayRange(B.d);
-  const [inv, pay, saved] = await Promise.all([
-    sb.from('invoices').select('*').eq('d_by', B.drv).gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).order('id'),
-    sb.from('payments').select('*').eq('created_by', B.drv).eq('date', B.d).eq('kind', 'in'),
-    sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).maybeSingle()]);
+  let qi = sb.from('invoices').select('*').gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).eq('cancelled', false).order('id');
+  let qp = sb.from('payments').select('*').eq('date', B.d).eq('kind', 'in');
+  if (!day) { qi = qi.eq('d_by', B.drv); qp = qp.eq('created_by', B.drv) }
+  const cashAcc = acctBy('cash')?.id;
+  const [inv, pay, saved, ex, mv] = await Promise.all([qi, qp,
+    sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).eq('scope', day ? 'day' : 'driver').maybeSingle(),
+    day ? sb.from('expenses').select('*').eq('date', B.d) : Promise.resolve({ data: [] }),
+    day ? sb.from('money_moves').select('*').eq('date', B.d) : Promise.resolve({ data: [] })]);
   if (inv.error) throw inv.error; if (pay.error) throw pay.error;
   const bills = (inv.data || []).map(mInv), ids = new Set(bills.map(i => String(i.id))), P = pay.data || [];
   const onBill = P.filter(x => ids.has(String(x.invoice_id))), old = P.filter(x => !ids.has(String(x.invoice_id)));
@@ -735,15 +740,17 @@ async function loadDaybook() {
   const routes = [...new Set(bills.map(i => S.cust[i.cid]?.r).filter(Boolean))], vehs = [...new Set(bills.map(i => i.veh).filter(Boolean))];
   const masters = [...new Set(bills.map(i => staffName(i.by)).filter(Boolean))];
   const sv = saved.data;
-  B.calc = { bills, sale, credit, credits, prepaid, collection: sum(old), olds: old.map(x => ({ n: x.party_name, amt: +x.amount, mode: x.mode, cid: String(x.customer_id || '') })), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
-  const key = B.drv + '|' + B.d; if (B.form && B.fkey === key && !sv) { B.saved = null; return } B.fkey = key;
-  B.form = sv ? { route: sv.route || '', vehicle: sv.vehicle || '', master: sv.route_master || '', exps: sv.expenses || [], den: sv.denoms || {}, note: sv.note || '' } : { route: routes.join(', '), vehicle: vehs.join(', '), master: masters.join(', '), exps: [], den: {}, note: '' };
+  const autoExps = (ex.data || []).filter(e => !cashAcc || e.account_id === cashAcc || (!e.account_id && /cash/i.test(e.mode))).map(e => ({ why: e.category + (e.note ? ' · ' + e.note : ''), amt: +e.amount, auto: 1 }));
+  const M = mv.data || [], deposits = r2(M.filter(m => m.from_account === cashAcc).reduce((t, m) => t + +m.amount, 0) - M.filter(m => m.to_account === cashAcc).reduce((t, m) => t + +m.amount, 0));
+  B.calc = { autoExps, deposits, staffSplit: day ? Object.entries(bills.reduce((o, i) => { const k = staffName(i.dBy || i.by) || '—'; (o[k] ??= { n: 0, s: 0 }); o[k].n++; o[k].s += i.total; return o }, {})) : [], bills, sale, credit, credits, prepaid, collection: sum(old), olds: old.map(x => ({ n: x.party_name, amt: +x.amount, mode: x.mode, cid: String(x.customer_id || '') })), upi: sum(P, 'UPI'), cashIn: sum(P, 'Cash'), returned: bills.filter(i => i.ds === 'partial').length };
+  const key = B.drv + '|' + B.d + '|' + (B.scope || ''); if (B.form && B.fkey === key && !sv) { B.saved = null; return } B.fkey = key;
+  B.form = sv ? { route: sv.route || '', vehicle: sv.vehicle || '', master: sv.route_master || '', exps: (sv.expenses || []).filter(e => !e.auto), den: sv.denoms || {}, note: sv.note || '' } : { route: routes.join(', '), vehicle: vehs.join(', '), master: masters.join(', '), exps: [], den: {}, note: '' };
   B.saved = sv || null;
 }
 function dbTotals() {
   const B = S.db, C = B.calc, F = B.form;
-  const expense = r2(F.exps.reduce((t, e) => t + (+e.amt || 0), 0));
-  const expected = r2(C.cashIn - expense);
+  const expense = r2(F.exps.reduce((t, e) => t + (+e.amt || 0), 0) + (C.autoExps || []).reduce((t, e) => t + e.amt, 0));
+  const expected = r2(C.cashIn - expense - (C.deposits || 0));
   const counted = DENOMS.reduce((t, d) => t + d * (+F.den[d] || 0), 0);
   return { expense, expected, counted, diff: r2(counted - expected) };
 }
@@ -753,21 +760,24 @@ function vDaybook() {
   const C = B.calc, F = B.form, T = dbTotals(), drivers = Object.values(S.staff || {}).filter(x => x.active && x.role === 'delivery');
   const lock = B.saved?.status === 'verified' && !isOwner();
   const row = (l, v, cls = '') => `<div class="dbr ${cls}"><span>${l}</span><b>${v}</b></div>`;
-  return `<h1>Day book</h1><p class="sub">Filled in from today's deliveries. Check the cash, enter expenses and the note count, then submit.${B.saved ? ` · <b>${B.saved.status === 'verified' ? 'Verified' : 'Submitted'}</b>` : ''}</p>
-<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${isDelivery() ? '' : `<select id="dbdrv" style="max-width:240px">${(drivers.length ? drivers : [S.me]).map(x => `<option value="${esc(x.id)}"${B.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}</div>
+  const day = B.scope === 'day';
+  return `<h1>${day ? 'Day end — all deliveries' : 'Day book'}</h1><p class="sub">${day ? 'Every delivered bill (counter + route) and every payment of the day, all staff together.' : "Filled in from today's deliveries."} Check the cash, enter expenses and the note count, then submit.${B.saved ? ` · <b>${B.saved.status === 'verified' ? 'Verified' : 'Submitted'}</b>` : ''}</p>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${!isDelivery() ? `<button class="btn sm ${day ? 'p' : ''}" data-act="dbscope">${day ? 'Switch to one driver' : 'Day end (all)'}</button>` : ''}${isDelivery() || day ? '' : `<select id="dbdrv" style="max-width:240px">${(drivers.length ? drivers : [S.me]).map(x => `<option value="${esc(x.id)}"${B.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}</div>
 <div class="sheet dbsheet"><div class="dbhead"><b>${esc(S.co.name)}</b><span>DAY BOOK · ${dmy(B.d)}</span></div>
-<div class="grid2"><label class="f">Driver<input value="${esc(staffName(B.drv) || '')}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
+<div class="grid2"><label class="f">${day ? 'Closed by' : 'Driver'}<input value="${esc(staffName(B.drv) || '')}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
 <label class="f">Route<input id="dbr" data-dbf="route" list="rtl" value="${esc(F.route)}" ${lock ? 'disabled' : ''}><datalist id="rtl">${allRoutes().map(r => `<option value="${esc(r)}">`).join('')}</datalist></label><label class="f">Vehicle<input id="dbv" data-dbf="vehicle" value="${esc(F.vehicle)}" ${lock ? 'disabled' : ''} placeholder="KA29 C 4252"></label></div>
 <div class="dbrows">${row(`Sale · ${C.bills.length} bills${C.returned ? ` (${C.returned} part delivered)` : ''}`, money(C.sale))}
+${day && C.staffSplit.length ? C.staffSplit.map(([n, o]) => `<div class="dbr sub"><span>delivered by ${esc(n)} · ${o.n} bills</span><span>${money(o.s)}</span></div>`).join('') : ''}
 ${C.prepaid > 0.5 ? row('Already paid at billing', '− ' + money(C.prepaid), 'mut') : ''}
 ${row('Credit', '− ' + money(C.credit))}${C.credits.map(c => `<div class="dbr sub"><span>${esc(c.shop)} · ${esc(c.no)}${c.by ? ' · approved ' + esc(c.by) : ''}</span><span>${money(c.amt)}</span></div>`).join('')}
 ${row('Collection (old dues)', '+ ' + money(C.collection))}${C.olds.map(o => `<div class="dbr sub"><span>${esc(o.n)} · ${esc(o.mode)}${S.cust[o.cid] ? ' · balance now ' + money(S.cust[o.cid].bal) : ''}</span><span>${money(o.amt)}</span></div>`).join('')}
 ${lock ? '' : '<button class="btn sm" data-act="dbold" style="margin:4px 0 8px">+ Old due collected</button>'}
 ${row('PhonePe / UPI', '− ' + money(C.upi))}
-${row('Expense', '− ' + money(T.expense))}
+${row('Expense', '− ' + money(T.expense))}${(C.autoExps || []).map(e => `<div class="dbr sub"><span>${esc(e.why)} (entered)</span><span>${money(e.amt)}</span></div>`).join('')}
 <div id="dbexps">${F.exps.map((e, k) => `<div class="dbexp"><input data-dbe="${k}" data-k="why" value="${esc(e.why || '')}" placeholder="Lunch, diesel…" ${lock ? 'disabled' : ''}><input data-dbe="${k}" data-k="amt" value="${esc(e.amt || '')}" inputmode="decimal" placeholder="₹" ${lock ? 'disabled' : ''}>${lock ? '' : `<button class="x" data-act="dbexdel" data-i="${k}" aria-label="Remove">×</button>`}</div>`).join('')}</div>
 ${lock || B.saved ? '' : '<button class="btn sm" data-act="dbexadd" style="margin:4px 0 8px">+ Add expense</button>'}
-${row('Cash to hand over', money(T.expected), 'big')}</div></div>
+${C.deposits ? row(C.deposits > 0 ? 'Deposited to bank' : 'Withdrawn from bank', (C.deposits > 0 ? '− ' : '+ ') + money(Math.abs(C.deposits))) : ''}
+${row(day ? 'Cash in hand should be' : 'Cash to hand over', money(T.expected), 'big')}</div></div>
 <div class="sheet dbsheet"><h2>Denomination</h2><div class="dbden">${DENOMS.map(d => `<span class="dl">${d} ×</span><input id="dn${d}" data-den="${d}" value="${esc(F.den[d] ?? '')}" inputmode="numeric" placeholder="0" ${lock ? 'disabled' : ''}><b id="dna${d}">${(+F.den[d] || 0) ? num(d * F.den[d]) : ''}</b>`).join('')}</div>
 <div class="dbrows" id="dbtot">${dbTotRows(T)}</div>
 <label class="f" style="margin-top:10px">Note<input id="dbn" data-dbf="note" value="${esc(F.note)}" ${lock ? 'disabled' : ''}></label></div>
@@ -794,11 +804,11 @@ async function saveDaybook() {
   if (!T.counted && T.expected > 0) return toast('Enter the note count first');
   if (!navigator.onLine) return toast('Needs internet to submit');
   const b = $('#dbsb'); b.disabled = true; b.textContent = 'Saving…';
-  const rec = { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
+  const rec = { scope: B.scope === 'day' ? 'day' : 'driver', deposits: C.deposits || 0, date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
   const first = !B.saved;
   const { data, error } = first ? await sb.from('daybooks').insert(rec).select().single() : await sb.from('daybooks').update(rec).eq('id', B.saved.id).select().single();
   if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
-  if (first && rec.expenses.length) await sb.from('expenses').insert(rec.expenses.map(e => ({ date: B.d, category: expCat(e.why || ''), amount: r2(+e.amt), mode: 'Cash', note: `${e.why || 'Expense'} · day book ${staffName(B.drv) || ''}`, client_ref: uuid() })));
+  if (first && F.exps.filter(e => +e.amt).length) await sb.from('expenses').insert(F.exps.filter(e => +e.amt).map(e => ({ date: B.d, category: expCat(e.why || ''), amount: r2(+e.amt), mode: 'Cash', note: `${e.why || 'Expense'} · day book ${staffName(B.drv) || ''}`, client_ref: uuid() })));
   B.saved = data; toast(Math.abs(T.diff) < 1 ? 'Day book submitted — cash matches' : `Day book submitted — ${T.diff < 0 ? 'short' : 'excess'} ${money(Math.abs(T.diff))}`); render();
 }
 function oldDueDlg() {
@@ -826,16 +836,17 @@ async function saveOld() {
 }
 function dbRecNow() {                 // current screen as a record (same shape as a saved day book)
   const B = S.db, C = B.calc, F = B.form, T = dbTotals();
-  return { date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: F.exps.filter(e => +e.amt), denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
+  return { scope: B.scope === 'day' ? 'day' : 'driver', deposits: C.deposits || 0, date: B.d, driver_id: B.drv, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
 }
 function dbImage(r) {                   // draws the day book like the paper sheet → PNG base64
   const W = 900, pad = 36, lh = 40, rows = [];
   const H0 = (l, v) => rows.push({ t: 'kv', l, v }), sub = (l, v) => rows.push({ t: 'sub', l, v }), gap = () => rows.push({ t: 'gap' }), head = l => rows.push({ t: 'head', l });
-  H0('Date', dmy(r.date)); H0('Driver', staffName(r.driver_id) || ''); H0('Route master', r.route_master || ''); H0('Route', r.route || ''); H0('Vehicle', r.vehicle || '');
+  H0('Date', dmy(r.date)); H0(r.scope === 'day' ? 'Day end · closed by' : 'Driver', staffName(r.driver_id) || ''); H0('Route master', r.route_master || ''); H0('Route', r.route || ''); H0('Vehicle', r.vehicle || '');
   gap(); H0(`Sale (${(r.bills || []).length} bills)`, '₹ ' + num(r.sale)); if (+r.prepaid > 0.5) H0('Paid at billing', '₹ ' + num(r.prepaid));
   H0('Credit', '₹ ' + num(r.credit)); (r.credits || []).forEach(c => sub(`${c.shop} · ${c.no}${c.by ? ' · ok ' + c.by : ''}`, '₹ ' + num(c.amt)));
   H0('Collection (old dues)', '₹ ' + num(r.collection)); (r.collections || []).forEach(c => sub(`${c.shop} · ${c.mode}${c.bal != null ? ' · bal now ₹' + num(c.bal) : ''}`, '₹ ' + num(c.amt)));
   H0('Expense', '₹ ' + num(r.expense)); (r.expenses || []).forEach(e => sub(e.why || 'Expense', '₹ ' + num(e.amt)));
+  if (+r.deposits) H0(+r.deposits > 0 ? 'Deposited to bank' : 'Withdrawn from bank', '₹ ' + num(Math.abs(r.deposits)));
   H0('PhonePe / UPI', '₹ ' + num(r.upi));
   gap(); head('DENOMINATION'); DENOMS.forEach(d => { const n = +(r.denoms || {})[d] || 0; if (n) rows.push({ t: 'den', d, n }) });
   rows.push({ t: 'tot', l: 'Cash', v: '₹ ' + num(r.cash_counted) }); rows.push({ t: 'tot', l: 'PhonePe', v: '₹ ' + num(r.upi) }); rows.push({ t: 'big', l: 'TOTAL', v: '₹ ' + num(r2(+r.cash_counted + +r.upi)) });
@@ -971,7 +982,7 @@ function vDbHist() {
   const sum = k => H.rows.reduce((t, r) => t + +r[k], 0), short = H.rows.filter(r => r.diff < -0.5).reduce((t, r) => t + +r.diff, 0);
   return `<h1>Day book history</h1><p class="sub">${H.rows.length} day books · sale ${money(sum('sale'))} · collection ${money(sum('collection'))}${short ? ` · <span class="due">short ${money(-short)}</span>` : ''}</p>
 <div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="month" id="dbhm" value="${esc(H.m)}" style="max-width:190px">${isDelivery() ? '' : `<select id="dbhd" style="max-width:220px"><option value="">All drivers</option>${drivers.map(x => `<option value="${esc(x.id)}"${H.drv === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}<button class="btn" data-go="daybook">Today's day book</button></div>
-<div class="dlist">${H.rows.map(r => `<div class="dcard" style="cursor:default"><span class="trow"><b>${dmy(r.date)} · ${esc(staffName(r.driver_id) || '')}</b><span class="dtag ${r.status === 'verified' ? 'dd' : 'dp'}">${r.status === 'verified' ? 'Verified' : 'Submitted'}</span></span>
+<div class="dlist">${H.rows.map(r => `<div class="dcard" style="cursor:default"><span class="trow"><b>${dmy(r.date)} · ${r.scope === 'day' ? 'Day end (all)' : esc(staffName(r.driver_id) || '')}</b><span class="dtag ${r.status === 'verified' ? 'dd' : 'dp'}">${r.status === 'verified' ? 'Verified' : 'Submitted'}</span></span>
 <span class="trow mut"><span>${esc(r.route || '—')}${r.vehicle ? ' · ' + esc(r.vehicle) : ''}</span><span>${(r.bills || []).length} bills</span></span>
 <span class="trow"><span>Sale <b>${money(r.sale)}</b> · Credit ${money(r.credit)} · Coll. ${money(r.collection)} · UPI ${money(r.upi)}</span><b class="${Math.abs(r.diff) < 1 ? '' : r.diff < 0 ? 'due' : ''}">${Math.abs(r.diff) < 1 ? '✔ matches' : (r.diff < 0 ? 'Short ' : 'Excess ') + money(Math.abs(r.diff))}</b></span>
 <span class="row" style="gap:8px;margin-top:6px"><button class="btn sm" data-act="dbhopen" data-id="${r.id}">View</button><button class="btn sm p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button></span></div>`).join('') || '<p class="empty">No day books this month.</p>'}</div>`;
@@ -1566,6 +1577,8 @@ document.addEventListener('click', async e => {
     case 'audsave': return saveAudit();
     case 'audview': return viewAudit(ds.id);
     case 'audstart': closeDlgQuiet(); return go('audit');
+    case 'dayend': S.db = { d: today(), scope: 'day' }; return go('daybook');
+    case 'dbscope': S.db = { d: S.db.d, scope: S.db.scope === 'day' ? '' : 'day' }; render(); return;
     case 'dbexadd': S.db.form.exps.push({ why: '', amt: '' }); render(); return;
     case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
     case 'dbsave': return saveDaybook();
