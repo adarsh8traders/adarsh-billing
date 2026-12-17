@@ -1108,15 +1108,16 @@ function vBills() {
 <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no., route or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
 <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px"><select id="bfby" style="max-width:230px"><option value="">All staff</option>${Object.entries(byCnt).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<option value="${esc(id)}"${F.by === id ? ' selected' : ''}>${esc(staffName(id) || 'Unknown')} · ${n} bills</option>`).join('')}</select>
 <label class="row mut" style="gap:6px"><input type="checkbox" id="bfnd" ${F.nd ? 'checked' : ''} style="width:20px;min-height:20px"> Only not delivered (route)</label><span class="grow"></span>
-${live.length ? `<button class="btn p" data-act="printall">🖨 Print ${live.length} bill${live.length === 1 ? '' : 's'} + load sheet</button>` : ''}</div>
+${live.length ? `<button class="btn p" data-act="printall">🖨 Print load sheet (${live.length} bill${live.length === 1 ? '' : 's'})</button>` : ''}</div>
 ${inv ? (inv.length ? '<div class="tcards">' + inv.map(cardInv).join('') + '</div>' : '<p class="empty">No bills' + (F.by || F.nd ? ' for this filter' : '') + ' on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}`
 }
 function loadSheetHTML(list) {          // one page: what to load for these bills
-  const it = {}; list.forEach(i => i.lines.forEach(l => { const x = loadQty(l), k = l.iid || l.item_id; const o = it[k] ??= { n: l.n, bu: x.bu, base: 0, bxu: x.bxu, f: x.box != null && x.base ? x.base / x.box : 0 }; o.base += x.base }));
+  const it = {}; list.forEach(i => i.lines.forEach(l => { const x = loadQty(l), k = l.iid || l.item_id; const o = it[k] ??= { id: String(k), n: l.n, bu: x.bu, base: 0, bxu: x.bxu, f: x.box != null && x.base ? x.base / x.box : 0 }; o.base += x.base }));
   const rows = Object.values(it).sort((a, b) => a.n.localeCompare(b.n)), F = S.bf || {};
   const boxes = rows.reduce((t, o) => t + (o.f ? o.base / o.f : 0), 0);
   return `<div class="hd"><b>LOAD SHEET</b><br>${esc(S.co.name)} · ${dmy(S.day)}<br>${F.by ? 'Billed by ' + esc(staffName(F.by)) + ' · ' : ''}${list.length} bills · ₹${num(list.reduce((t, i) => t + i.total, 0))}</div>
-<table><thead><tr><th style="text-align:left">Item</th><th>Box</th><th>Qty</th></tr></thead><tbody>${rows.map(o => `<tr><td>${esc(o.n)}</td><td class="n b">${o.f ? String(Math.round(o.base / o.f * 100) / 100) + ' ' + esc(o.bxu) : ''}</td><td class="n">${num(r2(o.base))} ${esc(o.bu)}</td></tr>`).join('')}</tbody></table>
+<table><thead><tr><th style="text-align:left">Item</th><th>Box</th><th>Qty</th><th>Godown left</th></tr></thead><tbody>${rows.map(o => { const st = S.items[o.id]?.st, bx = o.f && st != null ? Math.floor(st / o.f) : null, rem = bx != null ? r2(st - bx * o.f) : null; return `<tr><td>${esc(o.n)}</td><td class="n b">${o.f ? String(Math.round(o.base / o.f * 100) / 100) + ' ' + esc(o.bxu) : ''}</td><td class="n">${num(r2(o.base))} ${esc(o.bu)}</td><td class="n">${st == null ? '' : bx != null && bx > 0 ? `${bx} ${esc(o.bxu)}${rem ? ' + ' + num(rem) : ''}` : num(r2(st)) + ' ' + esc(o.bu)}${st != null && st < 0 ? ' !' : ''}</td></tr>` }).join('')}</tbody></table>
+<p style="font-size:10px;margin:2px 0">Godown left = stock now, after these bills.</p>
 <div class="row b"><span>Total boxes</span><span>${String(Math.round(boxes * 100) / 100)}</span></div><hr>
 <table><thead><tr><th style="text-align:left">Bill · Shop</th><th>Route</th><th>₹</th></tr></thead><tbody>${list.map(i => `<tr><td>${esc(i.no)} · ${esc(i.cn)}</td><td>${esc(S.cust[i.cid]?.r || '')}</td><td class="n">${num(i.total)}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -1124,12 +1125,10 @@ function printAll() {
   const list = (billsShown() || []).filter(i => !i.x).sort((a, b) => (S.cust[a.cid]?.r || '').localeCompare(S.cust[b.cid]?.r || '') || (a.seq || 0) - (b.seq || 0));
   if (!list.length) return toast('No bills to print');
   try {
-    const docs = list.map(i => thermalHTML(i, S.co, { load: loadQty, by: staffName(i.by), route: S.cust[i.cid]?.r || '', words: words(i.total) }));
-    const style = (docs[0].match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
-    const body = d => (d.match(/<body[^>]*>([\s\S]*)<\/body>/) || [])[1] || '';
+    const style = (thermalHTML(list[0], S.co, { load: loadQty, by: '', route: '', words: '' }).match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bills ${dmy(S.day)}</title><style>${style}
-.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto}.hd{text-align:center;margin-bottom:6px}.ls td,.ls th{font-size:12px;font-weight:400;padding:2px 0;vertical-align:top}.ls td.b{font-weight:700}.ls table{width:100%;border-collapse:collapse}.ls tr{border-bottom:1px dotted #999}</style></head><body><div class="pg ls">${loadSheetHTML(list)}</div>${docs.map(d => `<div class="pg">${body(d)}</div>`).join('')}</body></html>`;
-    printHTML(html, true);
+.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto}.hd{text-align:center;margin-bottom:6px}.ls td,.ls th{font-size:12px;font-weight:400;padding:2px 0;vertical-align:top}.ls td.b{font-weight:700}.ls table{width:100%;border-collapse:collapse}.ls tr{border-bottom:1px dotted #999}.ls td+td,.ls th+th{padding-left:5px}</style></head><body><div class="ls">${loadSheetHTML(list)}</div></body></html>`;
+    printHTML(html);
   } catch (e) { toast('Could not print: ' + errMsg(e)) }
 }
 
