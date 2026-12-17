@@ -34,6 +34,7 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .tot{font-size:16px;font-weight:700}
 .bx{font-size:13px;white-space:nowrap}
 .box{border:1.5px solid #000;padding:3px 4px;margin-top:4px}
+.gst{width:100%;border-collapse:collapse;table-layout:fixed}.gst th,.gst td{font-size:10.5px;padding:2px 1px;border-bottom:1px dotted #000;font-weight:400}.gst th{font-weight:700}.gst tr.b td{font-weight:700;border-top:1px solid #000}
 </style></head><body>
 <div class="row s"><span class="b">TAX INVOICE${i.x ? ' — CANCELLED' : ''}</span><span>Original for Recipient</span></div>
 <hr class="solid">
@@ -62,6 +63,9 @@ ${inter ? `<div class="row"><span>IGST</span><span>${f2(i.igst)}</span></div>` :
 <div class="box"><div class="row tot"><span>Amount payable</span><span>₹ ${f2(i.total)}</span></div></div>
 ${(() => { const c = +i.cash || 0, u = +i.upi || 0, rc = +i.rcv || 0; if (!rc) return '<div class="row b"><span>Payment</span><span>CREDIT</span></div>'; const rows = c || u ? [c ? ['Cash', c] : null, u ? ['UPI', u] : null].filter(Boolean) : [[i.mode, rc]]; return rows.map(([m, v]) => `<div class="row"><span>Received (${esc(m)})</span><span>${f2(v)}</span></div>`).join('') + (i.total - rc > 0.5 ? `<div class="row b"><span>Credit</span><span>${f2(i.total - rc)}</span></div>` : '') })()}
 <div class="s">Rupees ${esc(x.words || '')} only</div>
+${(() => { const G = {}; i.lines.forEach(l => { const g = +l.g || 0, o = G[g] ??= { tv: 0, tx: 0 }; o.tv += +l.tv || 0; o.tx += +l.tx || 0 }); const ks = Object.keys(G).map(Number).sort((a, b) => a - b); if (!ks.length) return '';
+  const tt = ks.reduce((t, g) => ({ tv: t.tv + G[g].tv, tx: t.tx + G[g].tx }), { tv: 0, tx: 0 });
+  return `<hr><div class="s b">GST summary</div><table class="gst"><thead><tr><th>GST</th><th class="n">Taxable</th>${inter ? '<th class="n">IGST</th>' : '<th class="n">CGST</th><th class="n">SGST</th>'}<th class="n">Total</th></tr></thead><tbody>${ks.map(g => `<tr><td>${g}%</td><td class="n">${f2(G[g].tv)}</td>${inter ? `<td class="n">${f2(G[g].tx)}</td>` : `<td class="n">${f2(G[g].tx / 2)}</td><td class="n">${f2(G[g].tx / 2)}</td>`}<td class="n">${f2(G[g].tv + G[g].tx)}</td></tr>`).join('')}<tr class="b"><td>Total</td><td class="n">${f2(tt.tv)}</td>${inter ? `<td class="n">${f2(tt.tx)}</td>` : `<td class="n">${f2(tt.tx / 2)}</td><td class="n">${f2(tt.tx / 2)}</td>`}<td class="n">${f2(tt.tv + tt.tx)}</td></tr></tbody></table>` })()}
 ${bank.length ? `<hr><div class="s b">Bank details</div>${bank.map(b => `<div class="s">${esc(b)}</div>`).join('')}` : ''}
 ${i.note ? `<hr><div class="s">Notes: ${esc(i.note)}</div>` : ''}
 ${co.terms ? `<hr><div class="s">${esc(co.terms)}</div>` : ''}

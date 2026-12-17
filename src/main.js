@@ -1016,13 +1016,23 @@ function loadQty(l) {                     // line quantity for the loader: base 
   return { base, bu, box: big ? r2(base / big.f) : null, bxu: big ? big.u : '' };
 }
 function payTxt(i) { const c = +i.cash || 0, u = +i.upi || 0, rc = +i.rcv || 0; if (!rc) return 'Credit'; const parts = c || u ? [c ? 'Cash ' + money(c) : '', u ? 'UPI ' + money(u) : ''].filter(Boolean) : [esc(i.mode) + ' ' + money(rc)]; return parts.join(' + ') + (i.total - rc > 0.5 ? ' · credit ' + money(i.total - rc) : '') }
+function gstSplit(i) {                  // per-rate GST summary of a bill
+  const G = {}; (i.lines || []).forEach(l => { const g = +l.g || 0, o = G[g] ??= { tv: 0, tx: 0 }; o.tv += +l.tv || 0; o.tx += +l.tx || 0 });
+  return Object.keys(G).map(Number).sort((a, b) => a - b).map(g => ({ g, tv: r2(G[g].tv), tx: r2(G[g].tx) }));
+}
+function gstTable(i) {
+  const rs = gstSplit(i), inter = !!+i.igst; if (!rs.length) return '';
+  const t = rs.reduce((a, r) => ({ tv: a.tv + r.tv, tx: a.tx + r.tx }), { tv: 0, tx: 0 });
+  const cells = r => inter ? `<td class="n">${money(r.tx)}</td>` : `<td class="n">${money(r.tx / 2)}</td><td class="n">${money(r.tx / 2)}</td>`;
+  return `<h2 style="margin:14px 0 6px">GST summary</h2><div class="scroll"><table><thead><tr><th>GST rate</th><th class="n">Taxable</th>${inter ? '<th class="n">IGST</th>' : '<th class="n">CGST</th><th class="n">SGST</th>'}<th class="n">Total</th></tr></thead><tbody>${rs.map(r => `<tr><td>${r.g}%</td><td class="n">${money(r.tv)}</td>${cells(r)}<td class="n">${money(r.tv + r.tx)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td class="n"><b>${money(t.tv)}</b></td>${cells(t).replace(/<td class="n">/g, '<td class="n"><b>').replace(/<\/td>/g, '</b></td>')}<td class="n"><b>${money(t.tv + t.tx)}</b></td></tr></tbody></table></div>`;
+}
 function invHTML(i) {
   const co = S.co;
   return `<div class="inv"><div class="hd"><b>${esc(co.name)}</b>${esc(co.addr)}<br>GSTIN ${esc(co.gstin)} · Ph ${esc(co.mobile)}<div style="font-weight:700;margin-top:6px">TAX INVOICE${i.x ? ' — CANCELLED' : ''}</div></div>
 <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:8px"><div><span class="mut">Bill to</span><br><b>${esc(i.cn)}</b>${i.ca ? '<br>' + esc(i.ca) : ''}${i.cg ? '<br>GSTIN ' + esc(i.cg) : ''}${i.cm ? '<br>Ph ' + esc(i.cm) : ''}</div><div style="text-align:right">No. <b>${esc(i.no)}</b><br>Date ${dmy(i.d)}${i.veh ? '<br>Vehicle ' + esc(i.veh) : ''}</div></div>
 ${(() => { const L = i.lines.map(l => ({ ...l, ...loadQty(l) })), hb = L.some(l => l.box != null); return `<div class="scroll"><table class="stack"><thead><tr><th>Item</th>${hb ? '<th class="n">Box</th>' : ''}<th class="n">Qty</th><th class="n">Rate (incl. GST)</th><th class="n">Amount</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(l.n)}</td>${hb ? `<td class="n" data-l="Box"><b>${l.box != null ? num(l.box) + ' ' + esc(l.bxu) : ''}</b></td>` : ''}<td class="n" data-l="Qty">${num(l.base)} ${esc(l.bu)}</td><td class="n" data-l="Rate">${money(+l.base ? l.amt / l.base : l.r)}</td><td class="n" data-l="Amount">${money(l.amt)}</td></tr>`).join('')}</tbody></table></div>${hb ? `<p style="margin:6px 0 0"><b>Total boxes to load: ${num(r2(L.reduce((s, l) => s + (+l.box || 0), 0)))}</b></p>` : ''}` })()}
 <div class="tot" style="margin-top:10px"><div>Taxable</div><div>${money(i.taxable)}</div>${i.igst ? `<div>IGST</div><div>${money(i.igst)}</div>` : `<div>CGST</div><div>${money(i.cgst)}</div><div>SGST</div><div>${money(i.sgst)}</div>`}<div>Round off</div><div>${money(i.ro)}</div></div>
-<div class="grand"><span>Total</span>${money(i.total)}</div>${i.ds && i.ds !== 'pending' ? `<p style="margin:8px 0 0">${dTag(i)} ${i.dBy ? 'by ' + esc(staffName(i.dBy)) : ''}${i.dAt ? ' · ' + dmy(i.dAt.slice(0, 10)) : ''}${i.dCr ? ' · credit approved by ' + esc(i.dCr) : ''}${i.dOrig ? ' · bill was ' + money(i.dOrig) + ', items returned: ' + esc((i.dRet || []).map(l => l.n + ' ' + num(l.q) + ' ' + l.u).join(', ')) : ''}${i.dNote ? ' · ' + esc(i.dNote) : ''}</p>` : ''}<p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${' · ' + payTxt(i)}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
+<div class="grand"><span>Total</span>${money(i.total)}</div>${i.ds && i.ds !== 'pending' ? `<p style="margin:8px 0 0">${dTag(i)} ${i.dBy ? 'by ' + esc(staffName(i.dBy)) : ''}${i.dAt ? ' · ' + dmy(i.dAt.slice(0, 10)) : ''}${i.dCr ? ' · credit approved by ' + esc(i.dCr) : ''}${i.dOrig ? ' · bill was ' + money(i.dOrig) + ', items returned: ' + esc((i.dRet || []).map(l => l.n + ' ' + num(l.q) + ' ' + l.u).join(', ')) : ''}${i.dNote ? ' · ' + esc(i.dNote) : ''}</p>` : ''}${gstTable(i)}<p class="mut" style="margin:8px 0 0">Rupees ${esc(words(i.total))} only${' · ' + payTxt(i)}${i.note ? ' · ' + esc(i.note) : ''}</p>${i.by ? `<p class="mut" style="margin:4px 0 0">Billed by ${esc(staffName(i.by))}</p>` : ''}</div>`
 }
 function openInvoice(i) {
   curInv = i; const wa = String(i.cm || '').replace(/\D/g, '').slice(-10);
@@ -1056,7 +1066,13 @@ async function pdfInvoice(i) {
   const ty = y + 4 + T.length * 4.5; doc.setFillColor(255, 225, 77); doc.rect(Wd / 2 + 6, ty - 1, Wd / 2 - 6 - m, 8, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(sm ? 9 : 11); doc.text('Grand Total', Wd / 2 + 8, ty + 4.5); doc.text('Rs. ' + R(i.total), Wd - m - 2, ty + 4.5, { align: 'right' });
   y = Math.max(ly, ty + 8) + 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(sm ? 7.5 : 9);
   doc.text(doc.splitTextToSize('Amount in words: Rupees ' + words(i.total) + ' only', Wd - 2 * m), m, y); y += 6;
-  doc.text('Payment: ' + payTxt(i).replace(/₹/g, 'Rs. '), m, y); y += 5;
+  doc.text('Payment: ' + payTxt(i).replace(/₹/g, 'Rs. '), m, y); y += 3;
+  { const rs = gstSplit(i); if (rs.length) { const tt = rs.reduce((a, r) => ({ tv: a.tv + r.tv, tx: a.tx + r.tx }), { tv: 0, tx: 0 });
+    doc.autoTable({ startY: y, margin: { left: m, right: Wd / 2 }, theme: 'grid', styles: { fontSize: sm ? 6.5 : 8, cellPadding: 1 }, headStyles: { fillColor: [240, 240, 240], textColor: 20 },
+      head: [['GST', 'Taxable', ...(inter ? ['IGST'] : ['CGST', 'SGST']), 'Total']],
+      body: [...rs.map(r => [r.g + '%', R(r.tv), ...(inter ? [R(r.tx)] : [R(r.tx / 2), R(r.tx / 2)]), R(r.tv + r.tx)]), ['Total', R(tt.tv), ...(inter ? [R(tt.tx)] : [R(tt.tx / 2), R(tt.tx / 2)]), R(tt.tv + tt.tx)]],
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
+    y = doc.lastAutoTable.finalY + 5 } }
   if (i.note) { doc.text('Note: ' + i.note, m, y); y += 5 }
   if (i.by && staffName(i.by)) { doc.text('Billed by: ' + staffName(i.by), m, y); y += 5 }
   if (co.bank) { doc.setFont('helvetica', 'bold'); doc.text('Bank details', m, y + 2); doc.setFont('helvetica', 'normal'); doc.splitTextToSize(co.bank, Wd / 2).forEach((s, k) => doc.text(s, m, y + 6 + k * 4)) }
