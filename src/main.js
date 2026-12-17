@@ -793,7 +793,7 @@ ${row(day ? 'Cash in hand should be' : 'Cash to hand over', money(T.expected), '
 <div class="sheet dbsheet"><h2>Denomination</h2><div class="dbden">${DENOMS.map(d => `<span class="dl">${d} ×</span><input id="dn${d}" data-den="${d}" value="${esc(F.den[d] ?? '')}" inputmode="numeric" placeholder="0" ${lock ? 'disabled' : ''}><b id="dna${d}">${(+F.den[d] || 0) ? num(d * F.den[d]) : ''}</b>`).join('')}</div>
 <div class="dbrows" id="dbtot">${dbTotRows(T)}</div>
 <label class="f" style="margin-top:10px">Note<input id="dbn" data-dbf="note" value="${esc(F.note)}" ${lock ? 'disabled' : ''}></label></div>
-<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:30px">${lock ? '' : `<button class="btn p" data-act="dbsave" id="dbsb">${B.saved ? 'Update day book' : 'Submit day book'}</button>`}<button class="btn p" data-act="dbimg">📷 Share as image</button><button class="btn" data-act="dbshare">Share as text</button><button class="btn" data-go="dbhist">History</button>${isOwner() && B.saved && B.saved.status !== 'verified' ? '<button class="btn" data-act="dbverify">✔ Mark verified</button>' : ''}</div>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:30px">${lock ? '' : `<button class="btn p" data-act="dbsave" id="dbsb">${B.saved ? 'Update day book' : 'Submit day book'}</button>`}<button class="btn p" data-act="dbimg">📷 Share as image</button><button class="btn" data-act="dbdl">⬇ Download image</button>${NATIVE ? '' : '<button class="btn" data-act="dbcopy">📋 Copy image</button>'}<button class="btn" data-act="dbshare">Share as text</button><button class="btn" data-go="dbhist">History</button>${isOwner() && B.saved && B.saved.status !== 'verified' ? '<button class="btn" data-act="dbverify">✔ Mark verified</button>' : ''}</div>
 ${isOwner() ? '<div class="sheet"><h2>Recent day books</h2><div id="dblist"><p class="mut">Loading…</p></div></div>' : ''}`;
 }
 const dbTotRows = T => `<div class="dbr"><span>Cash counted</span><b>${money(T.counted)}</b></div><div class="dbr"><span>Cash to hand over</span><b>${money(T.expected)}</b></div><div class="dbr big ${Math.abs(T.diff) < 1 ? 'ok' : T.diff < 0 ? 'short' : 'excess'}"><span>${Math.abs(T.diff) < 1 ? 'Matches' : T.diff < 0 ? 'SHORT' : 'EXCESS'}</span><b>${Math.abs(T.diff) < 1 ? '✔' : money(Math.abs(T.diff))}</b></div>`;
@@ -897,6 +897,20 @@ async function shareDbImage(r) {
     await saveFile(name, b64, 'image/png', 'Day book ' + dmy(r.date));
   } catch (e) { if (!/cancel|abort/i.test(errMsg(e))) toast('Could not share: ' + errMsg(e)) }
 }
+function dbImgName(r) { return `DayBook-${r.date}-${(r.scope === 'day' ? 'DayEnd' : (staffName(r.driver_id) || 'driver')).replace(/[^\w]+/g, '_')}.png` }
+function b64Blob(b64, mime) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return new Blob([u], { type: mime }) }
+async function downloadDbImage(r) {        // plain download: works with WhatsApp Web (attach the saved PNG)
+  const name = dbImgName(r), b64 = dbImage(r);
+  try {
+    if (NATIVE) { try { await Filesystem.writeFile({ path: name, data: b64, directory: Directory.Documents }); toast('Saved to Documents/' + name) } catch { await saveFile(name, b64, 'image/png', 'Day book') } return }
+    const url = URL.createObjectURL(b64Blob(b64, 'image/png')), a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Downloaded ' + name);
+  } catch (e) { toast('Could not save: ' + errMsg(e)) }
+}
+async function copyDbImage(r) {            // copy to clipboard → Ctrl+V in WhatsApp Web chat
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': b64Blob(dbImage(r), 'image/png') })]); toast('Image copied — paste (Ctrl+V) in WhatsApp Web') }
+  catch (e) { toast('Copy not allowed here, use Download'); }
+}
 async function shareDaybook() {
   const txt = dbText();
   if (NATIVE) { try { await Share.share({ text: txt, dialogTitle: 'Share day book' }); return } catch { } }
@@ -999,12 +1013,12 @@ function vDbHist() {
 <div class="dlist">${H.rows.map(r => `<div class="dcard" style="cursor:default"><span class="trow"><b>${dmy(r.date)} · ${r.scope === 'day' ? 'Day end (all)' : esc((r.drivers?.length ? r.drivers : [r.driver_id]).map(staffName).join(' + '))}</b><span class="dtag ${r.status === 'verified' ? 'dd' : 'dp'}">${r.status === 'verified' ? 'Verified' : 'Submitted'}</span></span>
 <span class="trow mut"><span>${esc(r.route || '—')}${r.vehicle ? ' · ' + esc(r.vehicle) : ''}</span><span>${(r.bills || []).length} bills</span></span>
 <span class="trow"><span>Sale <b>${money(r.sale)}</b> · Credit ${money(r.credit)} · Coll. ${money(r.collection)} · UPI ${money(r.upi)}</span><b class="${Math.abs(r.diff) < 1 ? '' : r.diff < 0 ? 'due' : ''}">${Math.abs(r.diff) < 1 ? '✔ matches' : (r.diff < 0 ? 'Short ' : 'Excess ') + money(Math.abs(r.diff))}</b></span>
-<span class="row" style="gap:8px;margin-top:6px"><button class="btn sm" data-act="dbhopen" data-id="${r.id}">View</button><button class="btn sm p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button></span></div>`).join('') || '<p class="empty">No day books this month.</p>'}</div>`;
+<span class="row" style="gap:8px;margin-top:6px"><button class="btn sm" data-act="dbhopen" data-id="${r.id}">View</button><button class="btn sm p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button><button class="btn sm" data-act="dbhdl" data-id="${r.id}">⬇ Download</button></span></div>`).join('') || '<p class="empty">No day books this month.</p>'}</div>`;
 }
 function openDbHist(id) {
   const r = (S.dbh?.rows || []).find(x => String(x.id) === String(id)); if (!r) return;
   const src = 'data:image/png;base64,' + dbImage(r);
-  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Day book ${dmy(r.date)}</h2><button class="btn sm" data-act="close">Close</button></div><img src="${src}" alt="Day book" style="width:100%;border:1px solid var(--line);border-radius:8px"><div class="row" style="gap:8px;margin-top:10px">${isOwner() && r.status !== 'verified' ? `<button class="btn" data-act="dbhverify" data-id="${r.id}">✔ Mark verified</button>` : ''}<button class="btn p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button></div>`;
+  dbox.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Day book ${dmy(r.date)}</h2><button class="btn sm" data-act="close">Close</button></div><img src="${src}" alt="Day book" style="width:100%;border:1px solid var(--line);border-radius:8px"><div class="row" style="gap:8px;margin-top:10px">${isOwner() && r.status !== 'verified' ? `<button class="btn" data-act="dbhverify" data-id="${r.id}">✔ Mark verified</button>` : ''}<button class="btn p" data-act="dbhimg" data-id="${r.id}">📷 Share image</button><button class="btn" data-act="dbhdl" data-id="${r.id}">⬇ Download</button>${NATIVE ? '' : `<button class="btn" data-act="dbhcopy" data-id="${r.id}">📋 Copy</button>`}</div>`;
   dlg.hidden = false;
 }
 
@@ -1645,6 +1659,9 @@ document.addEventListener('click', async e => {
     case 'dbsave': return saveDaybook();
     case 'dbshare': return shareDaybook();
     case 'dbimg': return shareDbImage(dbRecNow());
+    case 'dbdl': return downloadDbImage(dbRecNow());
+    case 'dbcopy': return copyDbImage(dbRecNow());
+    case 'dbhdl': case 'dbhcopy': { const r = (S.dbh?.rows || []).find(x => String(x.id) === ds.id); if (r) return a === 'dbhdl' ? downloadDbImage(r) : copyDbImage(r); return }
     case 'dbhimg': { const r = (S.dbh?.rows || []).find(x => String(x.id) === ds.id); if (r) return shareDbImage(r); return }
     case 'dbhopen': return openDbHist(ds.id);
     case 'dbhverify': { const { error } = await sb.from('daybooks').update({ status: 'verified', verified_by: S.me.id, verified_at: new Date().toISOString() }).eq('id', ds.id); if (error) return toast('Not saved: ' + errMsg(error)); closeDlgQuiet(); S.dbh.rows = null; toast('Verified'); render(); return }
