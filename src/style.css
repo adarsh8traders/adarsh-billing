@@ -321,3 +321,12 @@ body{padding-top:env(safe-area-inset-top)}
 .bcard.on{border-color:var(--blue);background:var(--soft)}.bcard .bn{font-weight:600}.bcard b{font-size:22px}.bcard small{color:var(--mut)}
 @media (max-width:899px){.bcards{grid-template-columns:1fr 1fr}.bcard b{font-size:18px}}
 .whotop{gap:12px;align-items:center}.whotop .dayend{font-size:15px}
+
+/* bills: payment split */
+.bsums{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:4px 0 12px}
+.bsum{border:1px solid var(--line,#ddd);border-radius:10px;padding:8px 10px;background:#fff;display:flex;flex-direction:column;gap:2px}
+.bsum span{font-size:12px;color:#667}.bsum b{font-size:18px}
+.bsum.bt{background:#eef4ff;border-color:#b9cdf5}.bsum.bc b{color:#1a7f37}.bsum.bu b{color:#1f5fbf}.bsum.bcr b{color:#b42318}.bsum.bnc b{color:#9a6700}
+.paym{justify-content:flex-start!important;gap:6px;flex-wrap:wrap;margin-top:2px}
+.paym span{font-size:12px;padding:1px 7px;border-radius:10px;background:#f2f3f5;font-weight:600}
+.paym .pc{color:#1a7f37;background:#e9f7ee}.paym .pu{color:#1f5fbf;background:#e8f0fd}.paym .pcr{color:#b42318;background:#fdecea}.paym .pnc{color:#9a6700;background:#fff5d6}

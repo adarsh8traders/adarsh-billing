@@ -571,9 +571,24 @@ function billStatus(i) {
   if (i.x) return ['x', 'Cancelled']; if (i.pending) return i.err ? ['x', 'Problem'] : ['w', 'Waiting to sync'];
   const due = r2(i.total - (i.rcv || 0)); return due <= 0 ? ['ok', 'Paid'] : (i.rcv ? ['w', 'Part paid'] : ['w', 'Pending']);
 }
+function billPay(i) {                  // how a bill was paid: cash / upi / credit, or not collected yet (route bill not delivered)
+  let c = +i.cash || 0, u = +i.upi || 0; const rc = +i.rcv || 0, other = r2(rc - c - u);
+  if (other > 0.5) { if (/upi/i.test(i.mode || '')) u += other; else c += other }
+  const due = Math.max(0, r2(i.total - c - u)), open = !i.x && (i.ds === 'pending' || i.ds === 'undelivered');
+  return { c: r2(c), u: r2(u), cr: open ? 0 : due, nc: open ? due : 0 };
+}
+function payLine(i) {
+  if (i.x) return '';
+  const p = billPay(i), parts = [];
+  if (p.c) parts.push(`<span class="pc">💵 Cash ${rup(p.c)}</span>`);
+  if (p.u) parts.push(`<span class="pu">📱 UPI ${rup(p.u)}</span>`);
+  if (p.cr) parts.push(`<span class="pcr">📒 Credit ${rup(p.cr)}</span>`);
+  if (p.nc) parts.push(`<span class="pnc">⏳ Not collected ${rup(p.nc)}</span>`);
+  return `<span class="trow paym">${parts.join('')}</span>`;
+}
 function cardInv(i) {
   const [cls, st] = billStatus(i), due = r2(i.total - (i.rcv || 0)), tm = i.ts ? new Date(i.ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
-  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span>${!i.x && !i.pending ? dTag(i) : ''} <span class="tst ${cls}">● ${st}</span></span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span></button>
+  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span>${!i.x && !i.pending ? dTag(i) : ''} <span class="tst ${cls}">● ${st}</span></span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span>${payLine(i)}</button>
 <div class="tacts">${!i.x && !i.pending && due > 0 ? `<button data-act="paybill" data-id="${i.id}">₹ Pay</button>` : ''}<button data-act="printinv" data-id="${esc(i.id)}">🖨 ${NATIVE ? 'PDF' : 'Print'}</button><button data-act="shareinv" data-id="${esc(i.id)}">↗ Share</button></div></div>`;
 }
 
@@ -1160,7 +1175,10 @@ function vBills() {
   const all = (S.dayInv || S.offline) ? [...pendingBills(S.day), ...(S.dayInv || [])] : null, F = S.bf ??= { by: '', nd: false };
   const inv = billsShown(), live = (inv || []).filter(i => !i.x), tot = live.reduce((s, i) => s + i.total, 0), rc = live.reduce((s, i) => s + (i.rcv || 0), 0);
   const byCnt = {}; (all || []).filter(i => !i.x).forEach(i => byCnt[i.by] = (byCnt[i.by] || 0) + 1);
-  return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'} · ${money(tot)}${rc ? ' · received ' + money(rc) : ''}</p>
+  const P = live.reduce((a, i) => { const p = billPay(i); a.c += p.c; a.u += p.u; a.cr += p.cr; a.nc += p.nc; return a }, { c: 0, u: 0, cr: 0, nc: 0 });
+  const tile = (lb, v, cls) => `<div class="bsum ${cls}"><span>${lb}</span><b>${rup(r2(v))}</b></div>`;
+  return `<h1>Bills</h1><p class="sub">${live.length} bill${live.length === 1 ? '' : 's'}${F.by ? ' · ' + esc(staffName(F.by)) : ''}${F.nd ? ' · not delivered only' : ''}</p>
+${inv ? `<div class="bsums">${tile('Total sale', tot, 'bt')}${tile('💵 Cash', P.c, 'bc')}${tile('📱 UPI', P.u, 'bu')}${tile('📒 Credit', P.cr, 'bcr')}${P.nc > 0.5 ? tile('⏳ Not collected', P.nc, 'bnc') : ''}</div>` : ''}
 <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no., route or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
 <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px"><select id="bfby" style="max-width:230px"><option value="">All staff</option>${Object.entries(byCnt).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<option value="${esc(id)}"${F.by === id ? ' selected' : ''}>${esc(staffName(id) || 'Unknown')} · ${n} bills</option>`).join('')}</select>
 <label class="row mut" style="gap:6px"><input type="checkbox" id="bfnd" ${F.nd ? 'checked' : ''} style="width:20px;min-height:20px"> Only not delivered (route)</label><span class="grow"></span>
