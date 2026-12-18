@@ -1408,7 +1408,7 @@ function vPurchases() {
 }
 
 /* ---------- reports ---------- */
-const REPS = [['pl', 'Profit & loss'], ['profit', 'Item profit'], ['recon', 'Stock reconciliation'], ['sales', 'Sales'], ['items', 'Item-wise'], ['route', 'Route-wise'], ['out', 'Outstanding'], ['stock', 'Stock'], ['gst', 'GST summary'], ['coll', 'Collections']];
+const REPS = [['pl', 'Profit & loss'], ['profit', 'Item profit'], ['recon', 'Stock reconciliation'], ['sales', 'Sales'], ['items', 'Item-wise'], ['route', 'Route-wise'], ['dret', 'Delivery returns'], ['out', 'Outstanding'], ['stock', 'Stock'], ['gst', 'GST summary'], ['coll', 'Collections']];
 function vReports() {
   const r = S.rep; const ranged = !['out', 'stock'].includes(r.t);
   return `<h1>Reports</h1><p class="sub">Pick a report and a date range.</p>
@@ -1432,9 +1432,39 @@ function repNow() {
   const rows = Object.values(S.items).filter(i => i.on !== 0).sort((a, b) => a.n.localeCompare(b.n)); const val = rows.reduce((s, i) => s + (i.st > 0 ? i.st * i.pp : 0), 0); const out = rows.filter(i => i.st <= 0).length;
   return `<h2>Stock value ${money(val)} · ${out} items at zero or below</h2>${table(['Item', 'Category', 'Stock', 'Purchase rate', 'Value'], rows.map(i => [i.n, i.cat || '', num(i.st) + ' ' + i.u, money(i.pp), money(i.st > 0 ? i.st * i.pp : 0)]), [2, 3, 4])}${csvBtn('stock', ['Item', 'Category', 'Stock', 'Unit', 'Purchase rate', 'Value'], rows.map(i => [i.n, i.cat || '', i.st, i.u, i.pp, r2(i.st > 0 ? i.st * i.pp : 0)]))}`
 }
+async function repDret(r) {             // per route: billed vs delivered vs returned items vs not delivered
+  const { data, error } = await sb.from('invoices').select('id,no,date,customer_id,c_name,total,received,cash,upi,dstatus,d_by,d_at,d_orig_total,d_returned,d_note,d_credit_by,created_by').gte('date', r.from).lte('date', r.to).eq('cancelled', false).order('id');
+  if (error) throw error;
+  const bills = (data || []).filter(i => !isCounterName(i.c_name)), RT = {}, ITM = {};
+  const routeOf = i => S.cust[String(i.customer_id)]?.r || 'No route';
+  bills.forEach(i => {
+    const o = RT[routeOf(i)] ??= { n: 0, billed: 0, deliv: 0, ret: 0, nd: 0, ndn: 0, pend: 0, pn: 0, part: 0, cash: 0, upi: 0, cr: 0, by: new Set(), nds: [], parts: [] };
+    const orig = i.dstatus === 'partial' && i.d_orig_total != null ? +i.d_orig_total : +i.total;
+    o.n++; o.billed += orig; if (i.d_by) o.by.add(staffName(i.d_by));
+    if (i.dstatus === 'delivered' || i.dstatus === 'partial') {
+      o.deliv += +i.total; o.cash += +i.cash || 0; o.upi += +i.upi || 0; o.cr += Math.max(0, +i.total - (+i.received || 0));
+      if (i.dstatus === 'partial') { o.part++; o.ret += orig - +i.total; o.parts.push(i); (i.d_returned || []).forEach(l => { const k = l.item_id + '|' + l.u, x = ITM[k] ??= { n: l.n, u: l.u, q: 0, amt: 0 }; x.q += +l.q || 0; x.amt += +l.amt || 0 }) }
+    } else if (i.dstatus === 'undelivered') { o.nd += +i.total; o.ndn++; o.nds.push(i) }
+    else { o.pend += +i.total; o.pn++ }
+  });
+  const rows = Object.entries(RT).sort((a, b) => b[1].billed - a[1].billed), T = rows.reduce((t, [, o]) => { for (const k of ['n', 'billed', 'deliv', 'ret', 'nd', 'ndn', 'pend', 'part', 'cash', 'upi', 'cr']) t[k] = (t[k] || 0) + o[k]; return t }, {});
+  if (!rows.length) return '<p class="empty">No route bills in these dates.</p>';
+  const head = ['Route', 'Delivered by', 'Bills', 'Billed', 'Delivered', 'Items returned', 'Not delivered', 'Not marked yet', 'Cash', 'UPI', 'Credit'];
+  const body = rows.map(([rt, o]) => [rt, [...o.by].join(', ') || '—', o.n, money(o.billed), money(o.deliv), o.ret ? money(o.ret) + ` (${o.part} bill${o.part > 1 ? 's' : ''})` : '—', o.nd ? money(o.nd) + ` (${o.ndn})` : '—', o.pend ? money(o.pend) + ` (${o.pn})` : '—', money(o.cash), money(o.upi), money(o.cr)]);
+  const det = rows.filter(([, o]) => o.nds.length || o.parts.length).map(([rt, o]) => `<h3 style="margin:14px 0 4px">${esc(rt)}</h3>
+${o.nds.map(i => `<div class="dbr"><span>❌ <b>${esc(i.no)}</b> ${esc(i.c_name)} — NOT delivered${i.d_by ? ' · ' + esc(staffName(i.d_by)) : ''}${i.d_note ? ' · “' + esc(i.d_note) + '”' : ''}</span><b>${money(i.total)}</b></div>`).join('')}
+${o.parts.map(i => `<div class="dbr"><span>↩ <b>${esc(i.no)}</b> ${esc(i.c_name)} — part delivered${i.d_by ? ' · ' + esc(staffName(i.d_by)) : ''}${i.d_note ? ' · “' + esc(i.d_note) + '”' : ''}<br><span class="mut">Returned: ${(i.d_returned || []).map(l => esc(l.n) + ' × ' + num(l.q) + ' ' + esc(l.u)).join(', ') || '—'}</span></span><b>− ${money(+i.d_orig_total - +i.total)}</b></div>`).join('')}`).join('');
+  const it = Object.values(ITM).sort((a, b) => b.amt - a.amt);
+  return `<div class="stats"><div class="stat big"><b>${rup(T.billed)}</b><span>Billed on routes · ${T.n} bills</span></div><div class="stat"><b>${rup(T.deliv)}</b><span>Delivered</span></div><div class="stat"><b>${rup(T.ret)}</b><span>Items returned (${T.part} part-delivered bills)</span></div><div class="stat"><b>${rup(T.nd)}</b><span>Not delivered (${T.ndn} bills)</span></div>${T.pend ? `<div class="stat"><b>${rup(T.pend)}</b><span>Not marked yet</span></div>` : ''}</div>
+${table(head, body, [2, 3, 4, 5, 6, 7, 8, 9, 10])}
+${it.length ? `<h2 style="margin-top:16px">Items that came back</h2>${table(['Item', 'Qty', 'Value'], it.map(x => [x.n, num(x.q) + ' ' + x.u, money(x.amt)]), [1, 2])}` : ''}
+${det ? `<h2 style="margin-top:16px">Bill details</h2>${det}` : ''}
+${csvBtn('delivery-returns', head, rows.map(([rt, o]) => [rt, [...o.by].join(' '), o.n, r2(o.billed), r2(o.deliv), r2(o.ret), r2(o.nd), r2(o.pend), r2(o.cash), r2(o.upi), r2(o.cr)]))}`;
+}
 async function runRep() {
   const r = S.rep, el = $('#repout'); if (r.from > r.to) return toast('From date is after To date'); el.innerHTML = '<p class="empty">Loading…</p>';
   try {
+    if (r.t === 'dret') { el.innerHTML = S.repOut = await repDret(r); return }
     if (r.t === 'recon') {
       const [{ data, error }, cq] = await Promise.all([sb.rpc('stock_recon', { p_from: r.from, p_to: r.to }), sb.from('stock_counts').select('date,kind,items,diff_value').order('id', { ascending: false }).limit(1)]);
       if (error) throw error;
