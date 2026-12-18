@@ -735,14 +735,19 @@ ${own ? csvBtn('audit-' + a.category + '-' + a.date, ['Item', 'Counts', 'Counted
 /* ---------- day book ---------- */
 const DENOMS = [500, 200, 100, 50, 20, 10, 5, 2, 1];
 const expCat = r => /diesel|petrol|fuel/i.test(r) ? 'Fuel' : /lunch|tea|food|snack|water/i.test(r) ? 'Tea & food' : /hamali|load|unload/i.test(r) ? 'Loading / hamali' : /repair|puncture|tyre|vehicle/i.test(r) ? 'Vehicle repair' : 'Other';
+const DBK = { route: ['🚚 Route', 'driver'], counter: ['🏪 Counter', 'counter'], both: ['Route + Counter', 'staff'] };
+function dbScope() { const B = S.db || {}; return B.scope === 'day' ? 'day' : isDelivery() ? 'driver' : DBK[B.kind || 'route'][1] }
 async function loadDaybook() {
   const B = S.db ??= { d: today() }; const drivers = Object.values(S.staff || {}).filter(x => x.active && x.role === 'delivery');
   const day = B.scope === 'day';
+  const K = day ? 'day' : isDelivery() ? 'route' : (B.kind ||= 'route');   // route | counter | both
   const [a, b] = dayRange(B.d);
-  if (!day && !isDelivery()) {     // who delivered route bills that day → choices
-    const { data: dd } = await sb.from('invoices').select('d_by,c_name').gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).eq('cancelled', false);
-    const cnt = {}; (dd || []).filter(x => x.d_by && !isCounterName(x.c_name)).forEach(x => cnt[x.d_by] = (cnt[x.d_by] || 0) + 1);
-    B.cands = [...new Set([...Object.keys(cnt), ...drivers.map(x => x.id)])].map(id => ({ id, n: staffName(id) || '?', c: cnt[id] || 0 })).sort((x, y) => y.c - x.c);
+  if (!day && !isDelivery()) {     // who did route deliveries / counter bills that day → staff choices
+    const { data: dd } = await sb.from('invoices').select('d_by,created_by,c_name').gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).eq('cancelled', false);
+    const rc = {}, cc = {}; (dd || []).forEach(x => { if (isCounterName(x.c_name)) { if (x.created_by) cc[x.created_by] = (cc[x.created_by] || 0) + 1 } else if (x.d_by) rc[x.d_by] = (rc[x.d_by] || 0) + 1 });
+    const cnt = id => K === 'route' ? (rc[id] || 0) : K === 'counter' ? (cc[id] || 0) : (rc[id] || 0) + (cc[id] || 0);
+    const ids = [...new Set([...Object.keys(rc), ...Object.keys(cc), ...Object.values(S.staff || {}).filter(x => x.active).map(x => x.id)])];
+    B.cands = ids.map(id => ({ id, n: staffName(id) || '?', c: cnt(id) })).sort((x, y) => y.c - x.c || x.n.localeCompare(y.n));
     if (!B.drvs || !B.drvs.length) B.drvs = B.cands.filter(x => x.c).map(x => x.id);
     if (!B.drvs.length) B.drvs = [drivers[0]?.id || S.me.id];
   }
@@ -750,15 +755,18 @@ async function loadDaybook() {
   B.drv = B.drvs[0];
   let qi = sb.from('invoices').select('*').gte('d_at', a).lte('d_at', b).in('dstatus', ['delivered', 'partial']).eq('cancelled', false).order('id');
   let qp = sb.from('payments').select('*').eq('date', B.d).eq('kind', 'in');
-  if (!day) { qi = qi.in('d_by', B.drvs); qp = qp.in('created_by', B.drvs) }
+  if (!day) qp = qp.in('created_by', B.drvs);
   const cashAcc = acctBy('cash')?.id;
   const [inv, pay, saved, ex, mv, ob] = await Promise.all([qi, qp,
-    sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).eq('scope', day ? 'day' : 'driver').maybeSingle(),
+    sb.from('daybooks').select('*').eq('driver_id', B.drv).eq('date', B.d).eq('scope', dbScope()).maybeSingle(),
     day ? sb.from('expenses').select('*').eq('date', B.d) : Promise.resolve({ data: [] }),
     day ? sb.from('money_moves').select('*').eq('date', B.d) : Promise.resolve({ data: [] }),
     day ? sb.rpc('account_balances', { p_on: addDays(B.d, -1) }) : Promise.resolve({ data: [] })]);
   if (inv.error) throw inv.error; if (pay.error) throw pay.error;
-  const bills = (inv.data || []).map(mInv).filter(i => day || !isCounterName(i.cn)), ids = new Set(bills.map(i => String(i.id))), P = (pay.data || []).filter(x => day || !isCounterName(x.party_name));
+  const allB = (inv.data || []).map(mInv), mine = id => B.drvs.includes(id);
+  const bills = allB.filter(i => day || (isCounterName(i.cn) ? K !== 'route' && mine(i.by) : K !== 'counter' && mine(i.dBy))), ids = new Set(bills.map(i => String(i.id)));
+  const cntIds = new Set(allB.filter(i => isCounterName(i.cn)).map(i => String(i.id))), rtIds = new Set(allB.filter(i => !isCounterName(i.cn)).map(i => String(i.id)));
+  const P = (pay.data || []).filter(x => day || K === 'both' || (K === 'route' ? !isCounterName(x.party_name) && !cntIds.has(String(x.invoice_id)) : !rtIds.has(String(x.invoice_id)) || ids.has(String(x.invoice_id))));
   const onBill = P.filter(x => ids.has(String(x.invoice_id))), old = P.filter(x => !ids.has(String(x.invoice_id)));
   const sum = (arr, m) => r2(arr.filter(x => !m || (m === 'UPI' ? /upi/i.test(x.mode) : !/upi/i.test(x.mode))).reduce((t, x) => t + +x.amount, 0));
   const sale = r2(bills.reduce((t, i) => t + i.total, 0));
@@ -791,10 +799,11 @@ function vDaybook() {
   const lock = B.saved?.status === 'verified' && !isOwner();
   const row = (l, v, cls = '') => `<div class="dbr ${cls}"><span>${l}</span><b>${v}</b></div>`;
   const day = B.scope === 'day';
-  return `<h1>${day ? 'Day end — all deliveries' : 'Day book'}</h1><p class="sub">${day ? 'Every delivered bill (counter + route) and every payment of the day, all staff together.' : "Filled in from today's deliveries."} Check the cash, enter expenses and the note count, then submit.${B.saved ? ` · <b>${B.saved.status === 'verified' ? 'Verified' : 'Submitted'}</b>` : ''}</p>
-<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${!isDelivery() ? `<button class="btn sm ${day ? 'p' : ''}" data-act="dbscope">${day ? 'Switch to one driver' : 'Day end (all)'}</button>` : ''}${isDelivery() || day ? '' : `<span class="mut">Delivered by:</span>${(B.cands || []).map(x => `<button class="cchip ${B.drvs.includes(x.id) ? 'on' : ''}" data-act="dbdrvt" data-id="${esc(x.id)}">${B.drvs.includes(x.id) ? '✔ ' : ''}${esc(x.n)}${x.c ? ' · ' + x.c : ''}</button>`).join('')}`}</div>
+  const K = isDelivery() ? 'route' : (B.kind || 'route');
+  return `<h1>${day ? 'Day end — all deliveries' : 'Day book · ' + DBK[K][0]}</h1><p class="sub">${day ? 'Every delivered bill (counter + route) and every payment of the day, all staff together.' : "Filled in from today's deliveries."} Check the cash, enter expenses and the note count, then submit.${B.saved ? ` · <b>${B.saved.status === 'verified' ? 'Verified' : 'Submitted'}</b>` : ''}</p>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap"><input type="date" id="dbd" value="${esc(B.d)}" max="${today()}" style="max-width:180px">${!isDelivery() ? `<button class="btn sm ${day ? 'p' : ''}" data-act="dbscope">${day ? 'Switch to one driver' : 'Day end (all)'}</button>` : ''}${isDelivery() || day ? '' : `<span class="useg">${Object.entries(DBK).map(([k, v]) => `<button class="${K === k ? 'on' : ''}" data-act="dbkind" data-k="${k}">${v[0]}</button>`).join('')}</span></div><div class="row" style="margin-bottom:10px;flex-wrap:wrap"><span class="mut">Staff:</span>${(B.cands || []).map(x => `<button class="cchip ${B.drvs.includes(x.id) ? 'on' : ''}" data-act="dbdrvt" data-id="${esc(x.id)}">${B.drvs.includes(x.id) ? '✔ ' : ''}${esc(x.n)}${x.c ? ' · ' + x.c : ''}</button>`).join('')}`}</div>
 <div class="sheet dbsheet"><div class="dbhead"><b>${esc(S.co.name)}</b><span>DAY BOOK · ${dmy(B.d)}</span></div>
-<div class="grid2"><label class="f">${day ? 'Closed by' : 'Delivered by'}<input value="${esc(B.drvs.map(staffName).join(' + '))}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
+<div class="grid2"><label class="f">${day ? 'Closed by' : K === 'counter' ? 'Counter staff' : 'Staff'}<input value="${esc(B.drvs.map(staffName).join(' + '))}" disabled></label><label class="f">Route master<input id="dbm" data-dbf="master" value="${esc(F.master)}" ${lock ? 'disabled' : ''}></label>
 <label class="f">Route<input id="dbr" data-dbf="route" list="rtl" value="${esc(F.route)}" ${lock ? 'disabled' : ''}><datalist id="rtl">${allRoutes().map(r => `<option value="${esc(r)}">`).join('')}</datalist></label><label class="f">Vehicle<input id="dbv" data-dbf="vehicle" value="${esc(F.vehicle)}" ${lock ? 'disabled' : ''} placeholder="KA29 C 4252"></label></div>
 <div class="dbrows">${row(`Sale · ${C.bills.length} bills${C.returned ? ` (${C.returned} part delivered)` : ''}`, money(C.sale))}
 ${day && C.staffSplit.length ? C.staffSplit.map(([n, o]) => `<div class="dbr sub"><span>delivered by ${esc(n)} · ${o.n} bills</span><span>${money(o.s)}</span></div>`).join('') : ''}
@@ -835,7 +844,7 @@ async function saveDaybook() {
   if (!T.counted && T.expected > 0) return toast('Enter the note count first');
   if (!navigator.onLine) return toast('Needs internet to submit');
   const b = $('#dbsb'); b.disabled = true; b.textContent = 'Saving…';
-  const rec = { scope: B.scope === 'day' ? 'day' : 'driver', open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
+  const rec = { scope: dbScope(), open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note };
   const first = !B.saved;
   const { data, error } = first ? await sb.from('daybooks').insert(rec).select().single() : await sb.from('daybooks').update(rec).eq('id', B.saved.id).select().single();
   if (error) { b.disabled = false; b.textContent = first ? 'Submit day book' : 'Update day book'; return toast('Not saved: ' + errMsg(error)) }
@@ -867,7 +876,7 @@ async function saveOld() {
 }
 function dbRecNow() {                 // current screen as a record (same shape as a saved day book)
   const B = S.db, C = B.calc, F = B.form, T = dbTotals();
-  return { scope: B.scope === 'day' ? 'day' : 'driver', open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
+  return { scope: dbScope(), open_cash: C.openCash || 0, deposits: C.deposits || 0, date: B.d, driver_id: B.drv, drivers: B.drvs, route_master: F.master, route: F.route, vehicle: F.vehicle, sale: C.sale, prepaid: C.prepaid, collection: C.collection, credit: C.credit, upi: C.upi, expense: T.expense, cash_expected: T.expected, cash_counted: T.counted, diff: T.diff, credits: C.credits, collections: C.olds.map(o => ({ shop: o.n, amt: o.amt, mode: o.mode, bal: S.cust[o.cid]?.bal ?? null })), expenses: [...(C.autoExps || []), ...F.exps.filter(e => +e.amt)], denoms: F.den, bills: C.bills.map(i => i.no), note: F.note, status: B.saved?.status || 'draft' };
 }
 function dbImage(r) {                   // draws the day book like the paper sheet → PNG base64
   const W = 900, pad = 36, lh = 40, rows = [];
@@ -1697,6 +1706,7 @@ document.addEventListener('click', async e => {
     case 'audstart': closeDlgQuiet(); return go('audit');
     case 'dayend': S.db = { d: today(), scope: 'day' }; return go('daybook');
     case 'dbscope': S.db = { d: S.db.d, scope: S.db.scope === 'day' ? '' : 'day' }; render(); return;
+    case 'dbkind': { const B = S.db; if (B.kind === ds.k) return; B.kind = ds.k; B.drvs = null; B.calc = null; B.form = null; render(); return }
     case 'dbdrvt': { const B = S.db, i = B.drvs.indexOf(ds.id); if (i >= 0) { if (B.drvs.length === 1) return toast('Keep at least one'); B.drvs.splice(i, 1) } else B.drvs.push(ds.id); B.calc = null; B.form = null; render(); return }
     case 'dbexadd': S.db.form.exps.push({ why: '', amt: '' }); render(); return;
     case 'dbexdel': S.db.form.exps.splice(+ds.i, 1); render(); return;
