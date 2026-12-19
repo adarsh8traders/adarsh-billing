@@ -4,8 +4,8 @@
    PICTURE: the bill sheet itself — the New Bill page is a ruled invoice you fill in.
    COLOUR and TYPE: white sheets on a warm desk, carbon blue #2346c8, one yellow total band; IBM Plex Sans, tabular figures.
    LAYOUT: left rail on wide screens, bottom bar on phones; one column of sheets up to 1100px. */
-:root{color-scheme:light dark;--bg:light-dark(#f2f1ec,#101114);--sh:light-dark(#fff,#1a1c21);--ink:light-dark(#15171c,#ecebe6);--mut:light-dark(#686b73,#9b9ea6);--line:light-dark(#e2e0d9,#2b2e35);--rule:light-dark(#eef1fb,#20253a);--blue:light-dark(#2346c8,#8ea4ff);--onb:light-dark(#fff,#0f1430);--soft:light-dark(#e9eeff,#222a48);--yel:#ffe14d;--red:light-dark(#c62828,#ff8a80);--grn:light-dark(#17773a,#7ddc9c)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light;--bg:#e9e8e2;--sh:#fff;--ink:#111318;--mut:#4f535b;--line:#c9c6bc;--rule:#e3e8f7;--blue:#1f3fbf;--onb:#fff;--soft:#e3e9ff;--yel:#ffe14d;--red:#c62828;--grn:#17773a}
+
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,-apple-system,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -330,3 +330,8 @@ body{padding-top:env(safe-area-inset-top)}
 .paym{justify-content:flex-start!important;gap:6px;flex-wrap:wrap;margin-top:2px}
 .paym span{font-size:12px;padding:1px 7px;border-radius:10px;background:#f2f3f5;font-weight:600}
 .paym .pc{color:#1a7f37;background:#e9f7ee}.paym .pu{color:#1f5fbf;background:#e8f0fd}.paym .pcr{color:#b42318;background:#fdecea}.paym .pnc{color:#9a6700;background:#fff5d6}
+
+/* white theme: make boxes stand out */
+.sheet,.stat,.card,.bsum,.res{box-shadow:0 1px 3px rgb(0 0 0/.10)}
+input,select,textarea{border-color:#b9b6ab;color:var(--ink)}
+.btn{border-color:#b9b6ab}
