@@ -54,7 +54,7 @@ const staffName = id => (id && S.staff[id]?.name) || '';
 
 /* ---------- data mapping ---------- */
 const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '', units: Array.isArray(r.units) ? r.units : [], ac: +r.avg_cost || 0, mi: r.merged_into || null, del: r.deleted ? 1 : 0 });
-const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, sbal: r.saleson_balance, on: r.active ? 1 : 0 });
+const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, op: +r.opening || 0, opd: r.opening_date || '', sbal: r.saleson_balance, on: r.active ? 1 : 0 });
 const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, ds: r.dstatus || 'delivered', dAt: r.d_at, dBy: r.d_by, dCr: r.d_credit_by, dRet: r.d_returned, dOrig: r.d_orig_total, dNote: r.d_note, route: r.route, by: r.created_by, ts: r.created_at });
 
 async function fetchAll(table, cols = '*', build = q => q) {
@@ -1264,6 +1264,7 @@ async function openParty(kind, id) {
     const { data: pq, error: e2 } = await sb.from('payments').select('*').eq(kind === 'cust' ? 'customer_id' : 'supplier_id', id).gte('date', from); if (e2) throw e2;
     pq.forEach(p => rows.push({ d: p.date, t: (p.kind === 'in' ? 'Received' : 'Paid') + ' · ' + p.mode + (p.ref ? ' · ' + p.ref : ''), dr: 0, cr: +p.amount, ts: p.created_at }));
     rows.sort((a, b) => b.d.localeCompare(a.d) || String(b.ts).localeCompare(String(a.ts)));
+    if (c.op) rows.push({ d: c.opd || '', t: 'Opening balance', dr: c.op > 0 ? c.op : 0, cr: c.op < 0 ? -c.op : 0 });
     S._led = rows; const el = $('#ledger');
     if (el) el.innerHTML = rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Entry</th><th class="n">${kind === 'sup' ? 'Bought' : 'Billed'}</th><th class="n">${kind === 'sup' ? 'Paid' : 'Received'}</th></tr></thead><tbody>${rows.map(r => `<tr><td>${dmy(r.d)}</td><td>${r.inv ? `<a href="#" data-act="openinv" data-id="${r.inv.id}">${esc(r.t)}</a>` : esc(r.t)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n neg">${r.cr ? money(r.cr) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing in the last 90 days.</p>';
   } catch (e) { const el = $('#ledger'); if (el) el.textContent = 'Could not load: ' + errMsg(e) }
@@ -1271,12 +1272,12 @@ async function openParty(kind, id) {
 function editParty(kind, id) {
   const c = id ? partyOf(kind, id) : { n: '', m: '', gst: '', a: '', r: '', pos: S.co.state || 'Karnataka', bal: 0, on: 1 };
   const routes = [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort(); const fromForm = !dlg.hidden ? null : S.view;
-  dbox.innerHTML = `<h2>${id ? 'Edit' : 'New'} ${kind === 'sup' ? 'supplier' : 'customer'}</h2><form id="pf" class="grid2"><label class="f">Name<input name="n" required value="${esc(c.n)}"></label><label class="f">Mobile<input name="m" inputmode="tel" value="${esc(c.m)}"></label><label class="f">GSTIN<input name="gst" value="${esc(c.gst)}" style="text-transform:uppercase"></label>${kind === 'cust' ? `<label class="f">Route<input name="r" list="rl" value="${esc(c.r)}"><datalist id="rl">${routes.map(r => `<option value="${esc(r)}">`).join('')}</datalist></label>` : ''}<label class="f">Address<input name="a" value="${esc(c.a)}"></label><label class="f">State (place of supply)<input name="pos" value="${esc(c.pos || 'Karnataka')}"></label>${!id || isOwner() ? `<label class="f">${id ? 'Balance (₹)' : 'Opening balance (₹)'}<input name="bal" inputmode="decimal" value="${esc(r2(c.bal || 0))}"></label>` : ''}${id ? `<label class="f">Status<select name="on"><option value="1"${c.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${c.on === 0 ? ' selected' : ''}>Hidden</option></select></label>` : ''}
+  dbox.innerHTML = `<h2>${id ? 'Edit' : 'New'} ${kind === 'sup' ? 'supplier' : 'customer'}</h2><form id="pf" class="grid2"><label class="f">Name<input name="n" required value="${esc(c.n)}"></label><label class="f">Mobile<input name="m" inputmode="tel" value="${esc(c.m)}"></label><label class="f">GSTIN<input name="gst" value="${esc(c.gst)}" style="text-transform:uppercase"></label>${kind === 'cust' ? `<label class="f">Route<input name="r" list="rl" value="${esc(c.r)}"><datalist id="rl">${routes.map(r => `<option value="${esc(r)}">`).join('')}</datalist></label>` : ''}<label class="f">Address<input name="a" value="${esc(c.a)}"></label><label class="f">State (place of supply)<input name="pos" value="${esc(c.pos || 'Karnataka')}"></label>${isDelivery() ? '' : `<label class="f">Opening balance (₹)<input name="op" inputmode="decimal" value="${c.op ? esc(r2(c.op)) : ''}" placeholder="0"><small class="mut">${kind === 'sup' ? 'What you owed them' : 'Old due they owed you'} before using this app${id ? ` · balance now ${money(c.bal || 0)}` : ''}</small></label><label class="f">Opening as on<input type="date" name="opd" value="${esc(c.opd || S.co.reset_at?.slice(0, 10) || today())}"></label>`}${id ? `<label class="f">Status<select name="on"><option value="1"${c.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${c.on === 0 ? ' selected' : ''}>Hidden</option></select></label>` : ''}
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p">Save</button></div></form>`; dlg.hidden = false;
   $('#pf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
     const rec = { name: f.n.trim(), mobile: (f.m || '').trim(), gstin: (f.gst || '').trim().toUpperCase(), addr: (f.a || '').trim(), pos: (f.pos || 'Karnataka').trim(), updated_at: new Date().toISOString() };
-    if (kind === 'cust') rec.route = (f.r || '').trim(); if (f.bal != null) rec.balance = r2(+f.bal || 0); if (f.on != null) rec.active = f.on === '1';
+    if (kind === 'cust') rec.route = (f.r || '').trim(); if (f.op != null) { rec.opening = r2(+f.op || 0); rec.opening_date = f.opd || null } if (f.on != null) rec.active = f.on === '1';
     const t = kind === 'sup' ? 'suppliers' : 'customers';
     const { data, error } = id ? await sb.from(t).update(rec).eq('id', id).select().single() : await sb.from(t).insert(rec).select().single();
     if (error) return toast('Not saved: ' + errMsg(error));
@@ -1537,25 +1538,28 @@ ${csvBtn('item-profit', ['Item', 'Qty', 'Unit', 'Sales excl GST', 'Cost', 'Profi
 }
 
 /* ---------- expenses ---------- */
-const EXCATS = ['Salary', 'Rent', 'Fuel', 'Vehicle repair', 'Electricity', 'Loading / hamali', 'Tea & food', 'Phone & internet', 'Shop maintenance', 'Other'];
+const EXCATS = ['Salary', 'Salary advance', 'Rent', 'Fuel', 'Vehicle repair', 'Electricity', 'Loading / hamali', 'Tea & food', 'Phone & internet', 'Shop maintenance', 'Other'];
 async function loadExp() { const { data, error } = await sb.from('expenses').select('*').gte('date', S.expM + '-01').lte('date', monthEnd(S.expM)).order('date', { ascending: false }).order('id', { ascending: false }); if (error) throw error; S.exps = data }
 function vExpenses() {
   const xs = S.exps || [], tot = xs.reduce((s, e) => s + +e.amount, 0), byC = {}; xs.forEach(e => byC[e.category] = (byC[e.category] || 0) + +e.amount);
   const mx = Math.max(1, ...Object.values(byC));
   return `<h1>Expenses</h1><p class="sub">${money(tot)} spent this month</p>
 <div class="row" style="margin-bottom:12px"><input type="month" id="expm" value="${esc(S.expM)}" style="max-width:200px"><button class="btn p" data-act="newexp">+ Add expense</button></div>
+${(() => { const A = {}; xs.filter(e => e.staff_id).forEach(e => { const o = A[e.staff_id] ??= { adv: 0, sal: 0 }; /advance/i.test(e.category) ? o.adv += +e.amount : o.sal += +e.amount }); const k = Object.keys(A); return k.length ? `<div class="sheet"><h2 style="margin-top:0">Staff salary &amp; advances this month</h2>${table(['Staff', 'Advance', 'Salary paid', 'Total'], k.map(id => [staffName(id), money(A[id].adv), money(A[id].sal), money(A[id].adv + A[id].sal)]), [1, 2, 3])}</div>` : '' })()}
 ${Object.keys(byC).length ? `<div class="sheet">${bars(Object.entries(byC).sort((a, b) => b[1] - a[1]), mx)}</div>` : ''}
-<div class="sheet">${S.exps ? (xs.length ? `<div class="plist">${xs.map(e => `<div class="prow" style="cursor:default"><span class="t"><b>${esc(e.category)}${e.note ? ' · <span style="font-weight:400">' + esc(e.note) + '</span>' : ''}</b><small>${dmy(e.date)} · ${esc(e.mode)}${e.created_by ? ' · ' + esc(staffName(e.created_by)) : ''}</small></span><b>${money(e.amount)}</b>${isOwner() ? `<button class="x" data-act="expdel" data-id="${e.id}" aria-label="Delete expense">×</button>` : ''}</div>`).join('')}</div>` : '<p class="empty">No expenses this month.</p>') : '<p class="empty">Loading…</p>'}</div>`;
+<div class="sheet">${S.exps ? (xs.length ? `<div class="plist">${xs.map(e => `<div class="prow" style="cursor:default"><span class="t"><b>${esc(e.category)}${e.staff_id ? ' → ' + esc(staffName(e.staff_id)) : ''}${e.note ? ' · <span style="font-weight:400">' + esc(e.note) + '</span>' : ''}</b><small>${dmy(e.date)} · ${esc(e.mode)}${e.created_by ? ' · ' + esc(staffName(e.created_by)) : ''}</small></span><b>${money(e.amount)}</b>${isOwner() ? `<button class="x" data-act="expdel" data-id="${e.id}" aria-label="Delete expense">×</button>` : ''}</div>`).join('')}</div>` : '<p class="empty">No expenses this month.</p>') : '<p class="empty">Loading…</p>'}</div>`;
 }
 function newExpense() {
   dbox.innerHTML = `<h2>Add expense</h2><form id="expf" class="grid2"><label class="f">Date<input type="date" name="date" value="${today()}"></label><label class="f">Category<input name="category" list="excl" required placeholder="Salary, rent, fuel…"><datalist id="excl">${EXCATS.map(c => `<option value="${c}">`).join('')}</datalist></label>
 <label class="f">Amount (₹)<input name="amount" inputmode="decimal" required></label><label class="f">Paid from${acctSel('acc', acctBy('cash')?.id)}</label>
-<label class="f" style="grid-column:1/-1">Note<input name="note" placeholder="e.g. Vinay salary Nov, diesel KA-29"></label>
+<label class="f">Staff (for salary / advance)<select name="staff"><option value="">— not for a staff —</option>${Object.values(S.staff || {}).filter(x => x.active).sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+<label class="f">Note<input name="note" placeholder="e.g. diesel KA-29"></label>
 <div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p" id="expsb">Save</button></div></form>`; dlg.hidden = false;
   $('#expf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const amt = r2(+f.amount); if (!(amt > 0)) return toast('Enter an amount');
+    if (/salary/i.test(f.category) && !f.staff) return toast('Pick the staff for ' + f.category);
     $('#expsb').disabled = true;
-    const ac = (S.accts || []).find(a => a.id === +f.acc); const { error } = await sb.from('expenses').insert({ date: f.date, category: f.category.trim(), amount: amt, mode: ac ? (ac.kind === 'cash' ? 'Cash' : 'Bank') : 'Cash', account_id: ac?.id ?? null, note: f.note || '', client_ref: uuid() });
+    const ac = (S.accts || []).find(a => a.id === +f.acc); const { error } = await sb.from('expenses').insert({ date: f.date, category: f.category.trim(), amount: amt, mode: ac ? (ac.kind === 'cash' ? 'Cash' : 'Bank') : 'Cash', account_id: ac?.id ?? null, staff_id: f.staff || null, note: f.note || '', client_ref: uuid() });
     if (error) { $('#expsb').disabled = false; return toast('Not saved: ' + errMsg(error)) }
     toast(`${money(amt)} ${f.category} saved`); closeDlgQuiet(); S.expM = f.date.slice(0, 7); await refresh(['exp']); render();
   };
