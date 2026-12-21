@@ -285,7 +285,12 @@ function comboList(id, q) {
   box.innerHTML = `<button data-act="combopick" data-id="${id}" data-v=""><span class="mut">${esc(document.getElementById(id)?.placeholder || 'All')}</span></button>` + hits.map(o => `<button data-act="combopick" data-id="${id}" data-v="${esc(o)}">${esc(o)}</button>`).join('') + (hits.length ? '' : '<p class="mut" style="padding:8px 12px;margin:0">No match</p>');
   box.classList.add('open');
 }
+function custCombo(c) {                 // searchable shop picker for bill edit
+  const L = S._cmap = {}; Object.values(S.cust).filter(x => x.on !== 0 || x.id === c.id).forEach(x => { L[x.n + (x.r ? ' · ' + x.r : '')] = x.id });
+  return combo('ecust', Object.keys(L).sort(), c.n + (c.r ? ' · ' + c.r : ''), 'Type shop name');
+}
 function comboPick(id, v) {
+  if (id === 'ecust') { if (v && S._cmap?.[v] && S.edraft) S.edraft.cid = String(S._cmap[v]); return render() }
   if (id === 'hroute' || id === 'proute') { S.route = v; lsSet('route', v) }
   else if (id === 'dvr') S.dv.route = v;
   render();
@@ -345,7 +350,7 @@ function linesTable(d, mode) {
   if (!d.lines.length) return '<p class="empty">No items yet — search below to add.</p>';
   return `<div class="scroll"><table class="lines stack"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">${mode === 'pur' ? 'Rate (excl. GST)' : 'Rate'}</th>${mode === 'pur' ? '' : '<th class="n">Disc/unit</th>'}<th class="n">GST</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.lines.map((l, i) => { const it = S.items[l.iid]; const bc = mode === 'bill' ? belowCost(l) : 0; const warn = (mode === 'bill' && it && (+l.q || 0) * (+l.f || 1) > it.st ? `<small class="due"> · stock ${num(it.st)} ${esc(it.u)}</small>` : '') + (bc ? `<br><small class="due">Below cost (₹${num(bc)}/${esc(l.u)})</small>` : ''); return `<tr><td class="nm"><b style="font-weight:500">${esc(l.n)}</b><br><small class="mut">${unitSel(l, i)}${l.mrp ? ' · MRP ' + num(l.mrp) : ''}${mode === 'bill' && l.inc ? ' · rate incl. GST' : ''}</small>${warn}</td><td class="n"><input inputmode="decimal" id="lq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" style="max-width:80px"></td><td class="n"><input inputmode="decimal" id="lr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" style="max-width:100px"></td>${mode === 'pur' ? '' : `<td class="n"><input inputmode="decimal" id="ld${i}" data-li="${i}" data-lf="dis" value="${esc(l.dis || '')}" placeholder="0" style="max-width:80px"></td>`}<td class="n">${num(l.g)}%</td><td class="n" id="la${i}"></td><td><button class="x" data-act="rmline" data-i="${i}" aria-label="Remove">×</button></td></tr>` }).join('')}</tbody></table></div>`
 }
-const curDraft = () => S.view === 'purchase' ? S.pdraft : (S.view === 'sale' || S.view === 'cart') && S.editInv ? S.edraft : S.draft;
+const curDraft = () => { const d = S.view === 'purchase' ? S.pdraft : (S.view === 'sale' || S.view === 'cart') && S.editInv ? S.edraft : S.draft; if (d && d !== S.edraft && !d.dset && d.d && d.d < today()) d.d = today(); return d };
 function draftPos() { const d = curDraft(); const p = S.view === 'purchase' ? S.sup[d.sid] : S.cust[d.cid]; return p?.pos }
 function whoBadge() { return S.me ? `<span class="uname" title="Logged in user">${esc(S.me.name)}</span>` : '' }
 function updTotals() {
@@ -537,25 +542,26 @@ function vCart() {
   const d = curDraft(), c = S.cust[d?.cid]; if (!d || !c) return '<p class="empty">Pick a shop first.</p>';
   const t = calc({ lines: d.lines, pos: c.pos }), k = cartCount(d);
   return `<p class="psub">${S.editInv ? 'Editing bill ' + esc(S.editNo || '') + ' · ' : ''}${esc(c.n)}</p>
-<details class="gd"><summary>General details</summary><div class="grid2" style="padding:10px 0"><label class="f">Date<input type="date" id="cdate" value="${esc(d.d)}" data-cf="d" ${S.editInv ? 'disabled' : ''}></label><label class="f">Vehicle no.<input id="cveh" value="${esc(d.veh || '')}" data-cf="veh" placeholder="Optional"></label></div></details>
+<details class="gd"><summary>General details</summary><div class="grid2" style="padding:10px 0"><label class="f">Date<input type="date" id="cdate" value="${esc(d.d)}" data-cf="d"></label>${S.editInv ? `<label class="f" style="grid-column:1/-1">Shop (change if billed to the wrong shop)${custCombo(c)}</label>` : ''}<label class="f">Vehicle no.<input id="cveh" value="${esc(d.veh || '')}" data-cf="veh" placeholder="Optional"></label></div></details>
 <div class="ghead"><b>Items</b><button class="linkbtn" data-go="sale">+ Add item</button></div>
 <div class="clist">${d.lines.map((l, i) => { const tl = t.lines[i]; return `<div class="crow"><div class="t"><b>${esc(l.n)}</b><span class="mut">₹ <input class="rin" id="cr${i}" data-li="${i}" data-lf="r" value="${esc(l.r)}" inputmode="decimal" aria-label="Rate"> / ${unitSel(l, i)}</span>${belowCost(l) ? `<small class="due">Below cost — cost ₹${num(belowCost(l))} per ${esc(l.u)}</small>` : ''}<button class="rm" data-act="rmline" data-i="${i}">🗑 REMOVE</button></div><div class="cq"><div class="step big"><button data-act="cstep" data-i="${i}" data-d="-1" aria-label="Less">−</button><input id="cq${i}" data-li="${i}" data-lf="q" value="${esc(l.q)}" inputmode="decimal" aria-label="Quantity"><button data-act="cstep" data-i="${i}" data-d="1" aria-label="More">+</button></div><b class="ltot">${money(tl.amt)}</b></div></div>` }).join('') || '<p class="empty">Cart is empty. Tap + Add item.</p>'}</div>
 <div class="pd"><h2>Payment details</h2><div class="tot" style="max-width:none"><div>Taxable amount</div><div>${money(t.taxable)}</div>${t.inter ? `<div>IGST</div><div>${money(t.igst)}</div>` : `<div>CGST</div><div>${money(t.cgst)}</div><div>SGST</div><div>${money(t.sgst)}</div>`}${t.ro ? `<div>Round off</div><div>${money(t.ro)}</div>` : ''}<div><b style="color:var(--ink)">Total amount</b></div><div><b>${money(t.total)}</b></div></div></div>
-${S.editInv ? '' : `<div class="pd"><h2>Payment received</h2>${payBlocks(d, 'data-cf')}</div>`}
+<div class="pd"><h2>Payment received</h2>${S.editInv ? '<p class="mut" style="margin:0 0 6px">Change Cash / UPI if it was entered wrong. Both empty = credit.</p>' : ''}${payBlocks(d, 'data-cf')}</div>
 <label class="f" style="margin:12px 0 90px">Any instructions?<textarea id="cnote" data-cf="note" placeholder="Note printed on the bill">${esc(d.note || '')}</textarea></label>
 <div class="cartbar"><div class="cbsum"><b>${k.n} Items</b><span>${money(t.total)}</span></div><button class="btn p" id="sbb" data-act="${S.editInv ? 'updbill' : 'cartsave'}">${S.editInv ? 'Update' : 'Save'}</button></div>`;
 }
 function startEdit(i) {
   if (S.offline || !navigator.onLine) return toast('Editing a bill needs internet');
   S.editInv = i.id; S.editNo = i.no; S.flow = 'cart';
-  S.edraft = { d: i.d, cid: i.cid, veh: i.veh || '', note: i.note || '', cash: '', upi: '', lines: i.lines.map(l => ({ iid: String(l.iid || l.item_id), n: l.n, u: l.u, f: +l.f || 1, bu: l.bu, mrp: l.mrp, g: +l.g, inc: l.inc ? 1 : 0, q: +l.q, r: +l.r, dis: +l.dis || '' })) };
+  const pp = billPay(i);
+  S.edraft = { d: i.d, cid: i.cid, veh: i.veh || '', note: i.note || '', cash: pp.c ? String(pp.c) : '', upi: pp.u ? String(pp.u) : '', oc: pp.c, ou: pp.u, lines: i.lines.map(l => ({ iid: String(l.iid || l.item_id), n: l.n, u: l.u, f: +l.f || 1, bu: l.bu, mrp: l.mrp, g: +l.g, inc: l.inc ? 1 : 0, q: +l.q, r: +l.r, dis: +l.dis || '' })) };
   closeDlgQuiet(); go('cart');
 }
 async function updateBill() {
   if (busy) return;
   if (!await costOk(S.edraft)) return; const d = S.edraft; const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('A bill needs at least one item — cancel it instead');
   busy = true; const b = $('#sbb'); b.disabled = true; b.textContent = 'Updating…';
-  const { data, error } = await sb.rpc('update_invoice', { p_id: S.editInv, p: { lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0, u: l.u })), note: d.note || '', vehicle: d.veh || '' } });
+  const { data, error } = await sb.rpc('update_invoice', { p_id: S.editInv, p: { lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, dis: +l.dis || 0, u: l.u })), note: d.note || '', vehicle: d.veh || '', date: d.d, customer_id: +d.cid, ...(r2(+d.cash || 0) !== r2(d.oc || 0) || r2(+d.upi || 0) !== r2(d.ou || 0) ? { cash: r2(+d.cash || 0), upi: r2(+d.upi || 0) } : {}) } });
   busy = false; if (error) { b.disabled = false; b.textContent = 'Update'; return toast('Not updated: ' + errMsg(error)) }
   const inv = mInv(data); S.editInv = null; S.edraft = null; toast('Bill ' + inv.no + ' updated');
   S.day = inv.d; S.view = 'bills'; history.replaceState(null, '', '#bills'); S.lastMaster = 0; await refresh(['master', 'day', 'today']); render(); showSaved(inv, 'updated');
@@ -1850,8 +1856,8 @@ document.addEventListener('input', e => {
   if (t.id === 'cntnote') { S.cnt.note = t.value; lsSet('cnt', S.cnt); return }
   if (t.id === 'mgq') { S.mg.q = t.value; clearTimeout(S._mgT); S._mgT = setTimeout(render, 250); return }
   if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; if (S.view === 'cart') { clearTimeout(S._crT); S._crT = setTimeout(render, 500); if (!S.editInv) lsSet('draft', S.draft); return } return updTotals() }
-  if (ds.bf) { S.draft[ds.bf] = t.value; return updTotals() }
-  if (ds.cf) { curDraft()[ds.cf] = t.value; if (!S.editInv) lsSet('draft', S.draft); if (ds.cf === 'cash' || ds.cf === 'upi') updTotals(); return }
+  if (ds.bf) { S.draft[ds.bf] = t.value; if (ds.bf === 'd') S.draft.dset = 1; return updTotals() }
+  if (ds.cf) { curDraft()[ds.cf] = t.value; if (ds.cf === 'd') curDraft().dset = 1; if (!S.editInv) lsSet('draft', S.draft); if (ds.cf === 'cash' || ds.cf === 'upi') updTotals(); return }
   if (ds.pf) { S.pdraft[ds.pf] = t.value; return updTotals() }
   if (ds.q) { S.q[ds.q] = t.value; render() }
 });
