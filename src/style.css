@@ -335,3 +335,9 @@ body{padding-top:env(safe-area-inset-top)}
 .sheet,.stat,.card,.bsum,.res{box-shadow:0 1px 3px rgb(0 0 0/.10)}
 input,select,textarea{border-color:#b9b6ab;color:var(--ink)}
 .btn{border-color:#b9b6ab}
+
+/* banking: day header with UPI total */
+tr.dayh td{background:#eef4ff;border-top:2px solid #b9cdf5;padding:8px 10px!important;padding-inline-start:10px!important}
+tr.dayh .dh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600}
+table.stack tr.dayh td::before{content:none!important}
+tr.dayh .upit{color:#1f5fbf;font-size:15px}
