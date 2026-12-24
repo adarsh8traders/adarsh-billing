@@ -335,14 +335,14 @@ function vBill() {
 }
 function vPurchase() {
   const d = S.pdraft || (S.pdraft = blankPur()); const s = S.sup[d.sid];
-  return `<h1>Purchase entry</h1><p class="sub">Stock goes up and the purchase rate is updated on each item.</p>
+  return `<h1>${d.editId ? 'Edit purchase' : 'Purchase entry'}</h1><p class="sub">${d.editId ? 'Change anything and press Update — stock and the supplier balance are corrected.' : 'Stock goes up and the purchase rate is updated on each item.'}</p>
 <div class="sheet ruled"><div class="grid2" style="margin-bottom:12px">
  <div>${s ? pickedChip('sup', s) : `<label class="f">Supplier<div class="drop"><input id="sq" placeholder="Search supplier" autocomplete="off" data-search="sup"><div class="res" id="sqr"></div></div></label><div class="row" style="margin-top:6px"><button class="btn sm" data-act="editparty" data-kind="sup">+ New supplier</button></div>`}</div>
  <div class="row"><label class="f grow">Date<input type="date" id="pd" value="${esc(d.d)}" data-pf="d"></label><label class="f grow">Supplier bill no.<input id="pbn" value="${esc(d.billno)}" data-pf="billno"></label></div></div>
  ${linesTable(d, 'pur')}
  <label class="f drop" style="margin-top:10px">Add item<input id="iq" placeholder="Type item name, then Enter" autocomplete="off" data-search="item"><div class="res" id="iqr"></div></label>${browser()}</div>
 <div class="sheet"><div class="grid2"><label class="f">Note<input id="pnote" value="${esc(d.note)}" data-pf="note"></label><div id="tots"></div></div>
-<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" data-act="clearpur">Clear</button><button class="btn p" data-act="savepur" id="spb">Save purchase</button></div></div>`
+<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" data-act="clearpur">${d.editId ? 'Cancel edit' : 'Clear'}</button><button class="btn p" data-act="savepur" id="spb">${d.editId ? 'Update purchase' : 'Save purchase'}</button></div></div>`
 }
 function counterChips() { return Object.values(S.cust).filter(c => /counter|cash/i.test(c.n)).slice(0, 3).map(c => `<button class="btn sm" data-act="pick" data-kind="cust" data-id="${esc(c.id)}">${esc(c.n)}</button>`).join('') }
 function pickedChip(kind, c) { return `<div class="chip" id="chip"><div><b>${esc(c.n)}</b><div class="mut">${esc([c.r, c.m, c.gst && ('GSTIN ' + c.gst)].filter(Boolean).join(' · '))}</div><div class="mut">${kind === 'sup' ? 'You owe' : 'Balance due'}: <b class="${c.bal > 0 ? 'due' : ''}">${money(c.bal || 0)}</b></div></div><button class="btn sm" data-act="unpick" data-kind="${kind}">Change</button></div>` }
@@ -503,9 +503,10 @@ async function savePur() {
   const lines = d.lines.filter(l => +l.q > 0); if (!lines.length) return toast('Add at least one item');
   busy = true; $('#spb').disabled = true;
   try {
-    const { error } = await sb.rpc('create_purchase', { p: { supplier_id: +s.id, date: d.d, bill_no: d.billno || '', note: d.note || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, u: l.u })) } });
+    const pp = { supplier_id: +s.id, date: d.d, bill_no: d.billno || '', note: d.note || '', lines: lines.map(l => ({ item_id: +l.iid, q: +l.q, r: +l.r, u: l.u })) };
+    const { error } = d.editId ? await sb.rpc('update_purchase', { p_id: +d.editId, p: pp }) : await sb.rpc('create_purchase', { p: pp });
     if (error) throw error;
-    S.pdraft = blankPur(); lsSet('pdraft', null); busy = false; toast('Purchase saved — stock updated'); S.purM = d.d.slice(0, 7); S.lastMaster = 0; go('purchases');
+    S.pdraft = blankPur(); lsSet('pdraft', null); busy = false; toast(d.editId ? 'Purchase updated — stock and supplier balance corrected' : 'Purchase saved — stock updated'); S.purM = d.d.slice(0, 7); S.lastMaster = 0; go('purchases');
   } catch (e) { busy = false; const b = $('#spb'); if (b) b.disabled = false; toast('Not saved: ' + errMsg(e)) }
 }
 
@@ -1422,7 +1423,7 @@ function vPurchases() {
   const bs = S.purs || [], tot = bs.reduce((s, b) => s + +b.total, 0);
   return `<h1>Purchases</h1><p class="sub">${bs.length} entries · ${money(tot)} this month</p>
 <div class="row" style="margin-bottom:12px"><input type="month" id="purm" value="${esc(S.purM)}" style="max-width:200px"><button class="btn p" data-go="purchase">+ Purchase entry</button></div>
-<div class="sheet">${S.purs ? (bs.length ? '<div class="list">' + bs.map(b => `<div class="it" style="cursor:default"><span class="t"><b>${esc(b.s_name)}</b><small>${dmy(b.date)}${b.bill_no ? ' · bill ' + esc(b.bill_no) : ''} · ${(b.lines || []).length} items${b.created_by ? ' · by ' + esc(staffName(b.created_by)) : ''}</small></span><span class="amt">${money(b.total)}</span></div>`).join('') + '</div>' : '<p class="empty">No purchases this month.</p>') : '<p class="empty">Loading…</p>'}</div>`
+<div class="sheet">${S.purs ? (bs.length ? '<div class="list">' + bs.map(b => `<button class="it" data-act="editpur" data-id="${b.id}"><span class="t"><b>${esc(b.s_name)}</b><small>${dmy(b.date)}${b.bill_no ? ' · bill ' + esc(b.bill_no) : ''} · ${(b.lines || []).length} items${b.created_by ? ' · by ' + esc(staffName(b.created_by)) : ''}${b.edited_at ? ' · edited' + (b.edited_by ? ' by ' + esc(staffName(b.edited_by)) : '') : ''}</small></span><span class="amt">${money(b.total)} <small class="mut">✎</small></span></button>`).join('') + '</div>' : '<p class="empty">No purchases this month.</p>') : '<p class="empty">Loading…</p>'}</div>`
 }
 
 /* ---------- reports ---------- */
@@ -1812,7 +1813,14 @@ document.addEventListener('click', async e => {
     case 'savebill': return saveBill();
     case 'savepur': return savePur();
     case 'clearbill': if (S.draft.lines.length && !await ask('Clear this bill?', 'Clear')) return; S.draft = blankBill(); lsSet('draft', null); closeDlgQuiet(); render(); return;
-    case 'clearpur': S.pdraft = blankPur(); lsSet('pdraft', null); render(); return;
+    case 'clearpur': { const was = S.pdraft?.editId; S.pdraft = blankPur(); lsSet('pdraft', null); if (was) return go('purchases'); render(); return }
+    case 'editpur': {
+      const b = (S.purs || []).find(x => String(x.id) === ds.id); if (!b) return;
+      if (S.pdraft?.lines?.length && !S.pdraft.editId && !confirm('You have an unsaved purchase entry. Open this purchase anyway? (the unsaved entry will be cleared)')) return;
+      S.pdraft = { d: b.date, sid: String(b.supplier_id), billno: b.bill_no || '', note: b.note || '', editId: b.id, dset: 1,
+        lines: (b.lines || []).map(l => ({ iid: String(l.item_id), n: l.n, u: l.u, f: +l.f || 1, bu: l.bu, g: +l.g || 0, inc: 0, q: +l.q, r: +l.r })) };
+      return go('purchase');
+    }
     case 'openinv': { const i = findInv(ds.id); if (i) openInvoice(i); return }
     case 'close': return closeDlg();
     case 'pdf': return curInv && savePdf(curInv);
@@ -1873,7 +1881,7 @@ document.addEventListener('input', e => {
   if (ds.li != null) { curDraft().lines[+ds.li][ds.lf] = t.value; if (S.view === 'cart') { clearTimeout(S._crT); S._crT = setTimeout(render, 500); if (!S.editInv) lsSet('draft', S.draft); return } return updTotals() }
   if (ds.bf) { S.draft[ds.bf] = t.value; if (ds.bf === 'd') S.draft.dset = 1; return updTotals() }
   if (ds.cf) { curDraft()[ds.cf] = t.value; if (ds.cf === 'd') curDraft().dset = 1; if (!S.editInv) lsSet('draft', S.draft); if (ds.cf === 'cash' || ds.cf === 'upi') updTotals(); return }
-  if (ds.pf) { S.pdraft[ds.pf] = t.value; return updTotals() }
+  if (ds.pf) { S.pdraft[ds.pf] = t.value; if (ds.pf === 'd') S.pdraft.dset = 1; return updTotals() }
   if (ds.q) { S.q[ds.q] = t.value; render() }
 });
 document.addEventListener('change', e => {
