@@ -182,9 +182,10 @@ function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
 }
-function go(v) { if (location.hash !== '#' + v) history.pushState(null, '', '#' + v); S.view = v; render(); window.scrollTo(0, 0); refresh() }
+function freshBank(v) { if (v === 'bank' && S.bk) { S.bk.bal = null; if (!S.bk.custom) { S.bk.d = today(); S.bk.to = today() } } }   // Banking always shows the latest money
+function go(v) { freshBank(v); if (location.hash !== '#' + v) history.pushState(null, '', '#' + v); S.view = v; render(); window.scrollTo(0, 0); refresh() }
 function back() { if (history.length > 1 && S.view !== 'home') history.back(); else go('home') }
-addEventListener('hashchange', () => { const v = location.hash.slice(1) || 'home'; if (!dlg.hidden) closeDlgQuiet(); if (v !== S.view && VIEWS[v]) { S.view = v; render(); refresh() } });
+addEventListener('hashchange', () => { const v = location.hash.slice(1) || 'home'; if (!dlg.hidden) closeDlgQuiet(); if (v !== S.view && VIEWS[v]) { freshBank(v); S.view = v; render(); refresh() } });
 
 /* ---------- render ---------- */
 function render() {
@@ -983,7 +984,7 @@ async function checkServer(manual) {        // reads server.json published with 
   } catch (e) { if (manual) toast('Could not check: ' + errMsg(e)) }
 }
 setTimeout(() => checkServer(false), 2500);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkServer(false) });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkServer(false); if (S.view === 'bank') { freshBank('bank'); render() } } });
 if (ON_DR) document.body.insertAdjacentHTML('afterbegin', '<div id="drbar" style="position:sticky;top:0;z-index:99;background:#b42318;color:#fff;text-align:center;font-weight:700;padding:6px;font-size:14px">BACKUP SERVER (DR) — <a href="#" data-act="srvcloud" style="color:#fff;text-decoration:underline">switch to main</a></div>');
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') otaCheck(OTA_UI) });
 
@@ -1901,7 +1902,7 @@ document.addEventListener('change', e => {
   else if (t.dataset.aplan != null) { const plan = { ...(S.co.audit_plan || {}) }; if (t.value) plan[t.dataset.aplan] = +t.value; else delete plan[t.dataset.aplan]; sb.from('company').update({ audit_plan: plan }).eq('id', 1).then(({ error }) => { if (error) return toast('Not saved: ' + errMsg(error)); S.co.audit_plan = plan; toast('Plan saved'); render() }) }
   else if (t.id === 'pmode' && $('#pacc')) { const c = (S._payK === 'out' ? S.sup : S.cust)[S._payP] || {}; $('#pacc').value = defAcct(t.value, c.n, S._payK || 'in') }
   else if (t.id === 'bkmore' && t.value) { const v = t.value; t.value = ''; if (v === 'opening') openingDlg(); else moveDlg(v) }
-  else if ((t.id === 'bkf' || t.id === 'bkt') && t.value) { S.bk[t.id === 'bkf' ? 'from' : 'to'] = t.value; S.bk.bal = null; render() }
+  else if ((t.id === 'bkf' || t.id === 'bkt') && t.value) { S.bk[t.id === 'bkf' ? 'from' : 'to'] = t.value; S.bk.custom = t.value !== today() || S.bk.from !== today().slice(0, 7) + '-01'; S.bk.bal = null; render() }
   else if (t.id === 'bfby') { S.bf.by = t.value; render() }
   else if (t.id === 'bfnd') { S.bf.nd = t.checked; render() }
   else if (t.id === 'dbhm' && t.value) { S.dbh.m = t.value; S.dbh.rows = null; render() }
