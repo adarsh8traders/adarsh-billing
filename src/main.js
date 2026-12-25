@@ -55,7 +55,7 @@ const staffName = id => (id && S.staff[id]?.name) || '';
 /* ---------- data mapping ---------- */
 const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '', units: Array.isArray(r.units) ? r.units : [], ac: +r.avg_cost || 0, mi: r.merged_into || null, del: r.deleted ? 1 : 0 });
 const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, op: +r.opening || 0, opd: r.opening_date || '', sbal: r.saleson_balance, on: r.active ? 1 : 0 });
-const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, ds: r.dstatus || 'delivered', dAt: r.d_at, dBy: r.d_by, dCr: r.d_credit_by, dRet: r.d_returned, dOrig: r.d_orig_total, dNote: r.d_note, route: r.route, by: r.created_by, ts: r.created_at });
+const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, ds: r.dstatus || 'delivered', dAt: r.d_at, dBy: r.d_by, dCr: r.d_credit_by, dRet: r.d_returned, dOrig: r.d_orig_total, dNote: r.d_note, route: r.route, by: r.created_by, ts: r.created_at, so: r.stock_out !== false, ld: r.loaded_at || null, ldBy: r.loaded_by || null });
 
 async function fetchAll(table, cols = '*', build = q => q) {
   const out = []; for (let from = 0; ; from += 1000) {
@@ -122,7 +122,7 @@ function useCache() {
 }
 function applyPending() {
   for (const o of getOutbox()) {
-    if (o.type === 'bill') { for (const l of o.inv.lines) { const it = S.items[l.iid]; if (it) it.st = r2(it.st - l.q * (+l.f || 1)) } const c = S.cust[o.inv.cid]; if (c) c.bal = r2(c.bal + o.inv.total - (o.inv.rcv || 0)) }
+    if (o.type === 'bill') { if (isCounterName(o.inv.cn)) for (const l of o.inv.lines) { const it = S.items[l.iid]; if (it) it.st = r2(it.st - l.q * (+l.f || 1)) } const c = S.cust[o.inv.cid]; if (c) c.bal = r2(c.bal + o.inv.total - (o.inv.rcv || 0)) }
     else if (o.type === 'pay') { const c = (o.p.kind === 'in' ? S.cust : S.sup)[String(o.p.party_id)]; if (c) c.bal = r2(c.bal - o.p.amount) }
   }
 }
@@ -596,8 +596,9 @@ function payLine(i) {
 }
 function cardInv(i) {
   const [cls, st] = billStatus(i), due = r2(i.total - (i.rcv || 0)), tm = i.ts ? new Date(i.ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
-  return `<div class="tcard"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span>${!i.x && !i.pending ? dTag(i) : ''} <span class="tst ${cls}">● ${st}</span></span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span>${payLine(i)}</button>
-<div class="tacts">${!i.x && !i.pending && due > 0 ? `<button data-act="paybill" data-id="${i.id}">₹ Pay</button>` : ''}<button data-act="printinv" data-id="${esc(i.id)}">🖨 ${NATIVE ? 'PDF' : 'Print'}</button><button data-act="shareinv" data-id="${esc(i.id)}">↗ Share</button></div></div>`;
+  const canLoad = !i.x && !i.pending && !isCounterName(i.cn) && !isDelivery();
+  return `<div class="tcard${canLoad && i.ld ? ' tloaded' : ''}"><button class="tmain" data-act="openinv" data-id="${esc(i.id)}"><span class="trow"><b>${esc(i.no)}</b><span>${!i.x && !i.pending ? dTag(i) : ''} <span class="tst ${cls}">● ${st}</span></span></span><span class="trow"><span>👤 ${esc(i.cn)}</span><b>${rup(i.total)}</b></span><span class="trow mut"><span>📅 ${dmy(i.d)} ${tm}${i.by ? ' · ' + esc(staffName(i.by)) : ''}</span>${!i.x && due > 0 ? `<span class="duetag">${rup(due)} Due</span>` : ''}</span>${payLine(i)}</button>
+<div class="tacts">${canLoad ? `<button class="ldbtn${i.ld ? ' on' : ''}" data-act="ldtog" data-id="${i.id}" title="${i.ld ? 'Loaded' + (i.ldBy ? ' by ' + esc(staffName(i.ldBy)) : '') + ' — tap to undo' : 'Tap when loaded on the vehicle — stock goes out'}">${i.ld ? '✓ Loaded' : '📦 Load'}</button>` : ''}${!i.x && !i.pending && due > 0 ? `<button data-act="paybill" data-id="${i.id}">₹ Pay</button>` : ''}<button data-act="printinv" data-id="${esc(i.id)}">🖨 ${NATIVE ? 'PDF' : 'Print'}</button><button data-act="shareinv" data-id="${esc(i.id)}">↗ Share</button></div></div>`;
 }
 
 const DST = { pending: ['Not delivered yet', 'dp'], delivered: ['Delivered', 'dd'], partial: ['Part delivered', 'dpa'], undelivered: ['Came back', 'du'] };
@@ -1210,15 +1211,15 @@ ${inv ? `<div class="bsums">${tile('Total sale', tot, 'bt')}${tile('💵 Cash', 
 <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="day" data-k="-1">‹ Prev</button><input type="date" id="dayp" value="${esc(S.day)}" style="max-width:190px"><button class="btn sm" data-act="day" data-k="1">Next ›</button><input id="bq" placeholder="Filter by shop, bill no., route or staff" value="${esc(S.q.bills || '')}" data-q="bills" class="grow"></div>
 <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px"><select id="bfby" style="max-width:230px"><option value="">All staff</option>${Object.entries(byCnt).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<option value="${esc(id)}"${F.by === id ? ' selected' : ''}>${esc(staffName(id) || 'Unknown')} · ${n} bills</option>`).join('')}</select>
 <label class="row mut" style="gap:6px"><input type="checkbox" id="bfnd" ${F.nd ? 'checked' : ''} style="width:20px;min-height:20px"> Only not delivered (route)</label><span class="grow"></span>
-${live.length ? `<button class="btn p" data-act="printall">🖨 Print load sheet (${live.length} bill${live.length === 1 ? '' : 's'})</button>` : ''}</div>
+${live.length ? `<button class="btn p" data-act="printall">🖨 Print load sheet (${live.length} bill${live.length === 1 ? '' : 's'})</button>` : ''}${(() => { const nl = live.filter(i => !i.pending && !isCounterName(i.cn) && !i.ld); return nl.length && !isDelivery() ? `<button class="btn ldall" data-act="ldall">📦 Mark ${nl.length} shown as loaded</button>` : '' })()}</div>
 ${inv ? (inv.length ? '<div class="tcards">' + inv.map(cardInv).join('') + '</div>' : '<p class="empty">No bills' + (F.by || F.nd ? ' for this filter' : '') + ' on ' + dmy(S.day) + '.</p>') : '<p class="empty">Loading…</p>'}`
 }
 function loadSheetHTML(list) {          // one page: what to load for these bills
-  const it = {}; list.forEach(i => i.lines.forEach(l => { const x = loadQty(l), k = l.iid || l.item_id; const o = it[k] ??= { id: String(k), n: l.n, bu: x.bu, base: 0, bxu: x.bxu, f: x.box != null && x.base ? x.base / x.box : 0 }; o.base += x.base }));
+  const it = {}; list.forEach(i => i.lines.forEach(l => { const x = loadQty(l), k = l.iid || l.item_id; const o = it[k] ??= { id: String(k), n: l.n, bu: x.bu, base: 0, pend: 0, bxu: x.bxu, f: x.box != null && x.base ? x.base / x.box : 0 }; o.base += x.base; if (i.so === false) o.pend += x.base }));
   const rows = Object.values(it).sort((a, b) => a.n.localeCompare(b.n)), F = S.bf || {};
   const boxes = rows.reduce((t, o) => t + (o.f ? o.base / o.f : 0), 0);
   return `<div class="hd"><b>LOAD SHEET</b><br>${esc(S.co.name)} · ${dmy(S.day)}<br>${F.by ? 'Billed by ' + esc(staffName(F.by)) + ' · ' : ''}${list.length} bills · ₹${num(list.reduce((t, i) => t + i.total, 0))}</div>
-<table class="lt"><colgroup><col style="width:36%"><col style="width:20%"><col style="width:20%"><col style="width:24%"></colgroup><thead><tr><th style="text-align:left">Item</th><th class="n">Box</th><th class="n">Qty</th><th class="n">Godown<br>left</th></tr></thead><tbody>${rows.map(o => { const st = S.items[o.id]?.st, bx = o.f && st != null ? Math.floor(st / o.f) : null, rem = bx != null ? r2(st - bx * o.f) : null; return `<tr><td>${esc(o.n)}</td><td class="n b">${o.f ? String(Math.round(o.base / o.f * 100) / 100) + '<br>' + esc(o.bxu) : ''}</td><td class="n">${num(r2(o.base))}<br>${esc(o.bu)}</td><td class="n">${st == null ? '' : bx != null && bx > 0 ? `${bx} ${esc(o.bxu)}${rem ? '<br>+ ' + num(rem) + ' ' + esc(o.bu) : ''}` : num(r2(st)) + ' ' + esc(o.bu)}${st != null && st < 0 ? ' !' : ''}</td></tr>` }).join('')}</tbody></table>
+<table class="lt"><colgroup><col style="width:36%"><col style="width:20%"><col style="width:20%"><col style="width:24%"></colgroup><thead><tr><th style="text-align:left">Item</th><th class="n">Box</th><th class="n">Qty</th><th class="n">Godown<br>left</th></tr></thead><tbody>${rows.map(o => { const st = S.items[o.id]?.st != null ? r2(S.items[o.id].st - o.pend) : undefined, bx = o.f && st != null ? Math.floor(st / o.f) : null, rem = bx != null ? r2(st - bx * o.f) : null; return `<tr><td>${esc(o.n)}</td><td class="n b">${o.f ? String(Math.round(o.base / o.f * 100) / 100) + '<br>' + esc(o.bxu) : ''}</td><td class="n">${num(r2(o.base))}<br>${esc(o.bu)}</td><td class="n">${st == null ? '' : bx != null && bx > 0 ? `${bx} ${esc(o.bxu)}${rem ? '<br>+ ' + num(rem) + ' ' + esc(o.bu) : ''}` : num(r2(st)) + ' ' + esc(o.bu)}${st != null && st < 0 ? ' !' : ''}</td></tr>` }).join('')}</tbody></table>
 <p style="font-size:10px;margin:2px 0">Godown left = stock now, after these bills.</p>
 <div class="row b"><span>Total boxes</span><span>${String(Math.round(boxes * 100) / 100)}</span></div><hr>
 <table class="lt"><colgroup><col style="width:52%"><col style="width:30%"><col style="width:18%"></colgroup><thead><tr><th style="text-align:left">Bill · Shop</th><th style="text-align:left">Route</th><th class="n">₹</th></tr></thead><tbody>${list.map(i => `<tr><td>${esc(i.no)} · ${esc(i.cn)}</td><td>${esc(S.cust[i.cid]?.r || '')}</td><td class="n">${num(i.total)}</td></tr>`).join('')}</tbody></table>`;
@@ -1797,6 +1798,17 @@ document.addEventListener('click', async e => {
     case 'bkfixpay': return fixPayAcct(ds.id);
     case 'bkdelmove': { if (!await ask('Delete this entry?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('money_moves').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); S.bk.bal = null; render(); return }
     case 'printall': return printAll();
+    case 'ldtog': case 'ldall': {
+      const list = a === 'ldall' ? billsShown().filter(i => !i.pending && !isCounterName(i.cn) && !i.ld) : billsShown().filter(i => String(i.id) === ds.id);
+      if (!list.length) return;
+      const on = a === 'ldall' ? true : !list[0].ld;
+      if (a === 'ldall' && !await ask(`Mark ${list.length} bills as loaded? Stock goes out of the godown for these bills.`, 'Mark loaded')) return;
+      if (!on && !await ask(`${list[0].no}: mark as NOT loaded? Its stock goes back into the godown.`, 'Not loaded')) return;
+      let ok = 0, bad = '';
+      for (const i of list) { const { data, error } = await sb.rpc('set_loaded', { p_id: +i.id, p_on: on }); if (error) { bad = errMsg(error); continue } Object.assign(i, mInv(data)); ok++ }
+      S.lastMaster = 0; loadMaster(true).catch(() => { });
+      toast(bad ? `${ok} done · ${bad}` : on ? (ok > 1 ? `${ok} bills loaded — stock updated` : `${list[0].no} loaded — stock updated`) : `${list[0].no} marked not loaded — stock back`); render(); return;
+    }
     case 'iselmode': S.isel = S.isel ? null : {}; render(); return;
     case 'ishowdel': S.ishow = S.ishow === 'deleted' ? '' : 'deleted'; S.isel = S.isel ? {} : null; render(); return;
     case 'arrange': return arrangeDlg();

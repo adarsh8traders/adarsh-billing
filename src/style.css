@@ -341,3 +341,9 @@ tr.dayh td{background:#eef4ff;border-top:2px solid #b9cdf5;padding:8px 10px!impo
 tr.dayh .dh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600}
 table.stack tr.dayh td::before{content:none!important}
 tr.dayh .upit{color:#1f5fbf;font-size:15px}
+
+/* bills: loaded on vehicle */
+.tacts .ldbtn{font-weight:700;border:1.5px solid #9aa0a6!important;color:#333}
+.tacts .ldbtn.on{background:#17773a!important;border-color:#17773a!important;color:#fff!important}
+.tcard.tloaded{border-color:#17773a!important;box-shadow:inset 4px 0 0 #17773a}
+.btn.ldall{border-color:#17773a;color:#17773a;font-weight:700}
