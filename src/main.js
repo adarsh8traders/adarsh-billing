@@ -203,7 +203,7 @@ function render() {
   if (S.view === 'daybook' && isOwner() && S.db?.calc) loadDbList().catch(() => { });
   if (fid) { const e = document.getElementById(fid); if (e) { e.focus(); try { if (ss != null) e.setSelectionRange(ss, ss) } catch (x) { } } }
 }
-let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv', 'audit', 'dbhist'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
+let rq = 0; function rerender() { if (!dlg.hidden || ['bill', 'purchase', 'sale', 'cart', 'stockcount', 'merge', 'daybook', 'deliv', 'audit', 'dbhist', 'itemhist'].includes(S.view)) return; cancelAnimationFrame(rq); rq = requestAnimationFrame(render) }
 
 /* ---------- auth ---------- */
 function vAuth() {
@@ -1690,7 +1690,7 @@ async function loadItemHist() {
 function vItemHist() {
   const H = S.ih ??= { id: '', q: '', from: addDays(today(), -30) };
   const it = H.id ? S.items[H.id] : null;
-  const pick = `<label class="f" style="margin-bottom:10px">Item<input id="ihq" value="${esc(it ? it.n : H.q)}" placeholder="Type item name…" autocomplete="off"></label><div id="ihr" class="res"></div>`;
+  const pick = `<div style="position:relative;margin-bottom:10px"><label class="f">Item<input id="ihq" value="${esc(it ? it.n : H.q)}" placeholder="Type item name…" autocomplete="off" autofocus></label><div id="ihr" class="res">${!it && H.q ? ihList(H.q) : ''}</div></div>`;
   if (!it) return `<h1>Item stock history</h1><p class="sub">Pick an item to see every change in its stock.</p>${pick}`;
   if (!H.rows) { loadItemHist().then(() => S.view === 'itemhist' && render(), e => toast('Could not load: ' + errMsg(e))); return `<h1>Item stock history</h1>${pick}<p class="empty">Loading…</p>` }
   const bx = (it.units || []).find(u => /^box$/i.test(u.u) && +u.f > 1), f = bx ? +bx.f : 0;
@@ -1702,12 +1702,12 @@ function vItemHist() {
 <div class="row" style="margin:6px 0 10px;flex-wrap:wrap"><span class="mut">From</span><input type="date" id="ihfrom" value="${esc(H.from || '')}"><button class="btn sm" data-act="ihall">All time</button><button class="btn sm" data-act="ihre">↻ Refresh</button></div>
 ${rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date &amp; time</th><th>What</th><th class="n">In</th><th class="n">Out</th><th class="n">Stock after</th><th>By</th></tr></thead><tbody>${rows.map(r => `<tr><td data-l="When">${dmy(new Date(r.at).toLocaleDateString('en-CA'))} ${new Date(r.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</td><td data-l="What">${esc(IHR[r.reason] || r.reason)}${r.ref ? ` · <b>${esc(r.ref)}</b>` : ''}</td><td class="n" data-l="In">${+r.qty > 0 ? `<b style="color:var(--grn)">+${q(+r.qty)}</b>` : ''}</td><td class="n" data-l="Out">${+r.qty < 0 ? `<b style="color:var(--red)">−${q(-r.qty)}</b>` : ''}</td><td class="n" data-l="Stock after"><b>${q(r.after)}</b></td><td data-l="By">${r.by_staff ? esc(staffName(r.by_staff)) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No stock changes in these dates.</p>'}`;
 }
-function ihSearch() {
-  const box = $('#ihr'), v = ($('#ihq')?.value || '').trim().toLowerCase(); if (!box) return;
-  if (!v) { box.innerHTML = ''; return }
-  const L = Object.values(S.items).filter(x => x.on && x.n.toLowerCase().includes(v)).slice(0, 12);
-  box.innerHTML = L.map(x => `<button class="it" data-act="ihpick" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.n)}</b><small>Stock ${num(x.st)} ${esc(x.u)}</small></span></button>`).join('') || '<p class="mut">No item found</p>';
+function ihList(q) {
+  const w = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean); if (!w.length) return '';
+  const L = Object.values(S.items).filter(x => x.on !== 0 && w.every(k => x.n.toLowerCase().includes(k))).slice(0, 15);
+  return L.map(x => `<button class="it" data-act="ihpick" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.n)}</b><small>Stock ${num(x.st)} ${esc(x.u)}</small></span></button>`).join('') || '<p class="mut">No item found</p>';
 }
+function ihSearch() { const box = $('#ihr'); if (box) box.innerHTML = ihList($('#ihq')?.value || '') }
 function vMore() {
   if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button><button class="card" data-go="dbhist"><b>Day book history</b><span>Your past day books</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button> ${NATIVE ? `<button class="btn" data-act="otacheck">Check for updates (1.${appBuild || '?'})</button>` : ''}</p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
