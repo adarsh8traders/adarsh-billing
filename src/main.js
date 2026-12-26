@@ -54,7 +54,7 @@ const staffName = id => (id && S.staff[id]?.name) || '';
 
 /* ---------- data mapping ---------- */
 const mItem = r => ({ id: String(r.id), n: r.name, hsn: r.hsn || '', g: +r.gst, u: r.unit, mrp: +r.mrp || 0, pp: +r.pp || 0, sp: +r.sp || 0, inc: r.inc ? 1 : 0, st: +r.stock || 0, cat: r.cat || '', on: r.active ? 1 : 0, so: +r.sort_order || 0, img: r.image_url || '', units: Array.isArray(r.units) ? r.units : [], ac: +r.avg_cost || 0, mi: r.merged_into || null, del: r.deleted ? 1 : 0 });
-const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, op: +r.opening || 0, opd: r.opening_date || '', sbal: r.saleson_balance, on: r.active ? 1 : 0 });
+const mParty = r => ({ id: String(r.id), n: r.name, m: r.mobile || '', gst: r.gstin || '', a: r.addr || '', r: r.route || '', pos: r.pos || 'Karnataka', bal: +r.balance || 0, op: +r.opening || 0, opd: r.opening_date || '', sbal: r.saleson_balance, on: r.active && !r.deleted ? 1 : 0, del: r.deleted ? 1 : 0 });
 const mInv = r => ({ id: r.id, no: r.no, seq: r.seq, d: r.date, cid: String(r.customer_id), cn: r.c_name, cg: r.c_gstin, ca: r.c_addr, cm: r.c_mobile, pos: r.pos, veh: r.vehicle, lines: (r.lines || []).map(l => ({ ...l, iid: String(l.item_id) })), taxable: +r.taxable, cgst: +r.cgst, sgst: +r.sgst, igst: +r.igst, ro: +r.round_off, total: +r.total, rcv: +r.received, cash: +r.cash || 0, upi: +r.upi || 0, mode: r.mode, note: r.note, x: r.cancelled, ds: r.dstatus || 'delivered', dAt: r.d_at, dBy: r.d_by, dCr: r.d_credit_by, dRet: r.d_returned, dOrig: r.d_orig_total, dNote: r.d_note, route: r.route, by: r.created_by, ts: r.created_at, so: r.stock_out !== false, ld: r.loaded_at || null, ldBy: r.loaded_by || null });
 
 async function fetchAll(table, cols = '*', build = q => q) {
@@ -300,7 +300,7 @@ function vHome() {
   const inv = [...pendingBills(today()), ...(S.todayInv || [])].filter(i => !i.x), sales = inv.reduce((s, i) => s + i.total, 0);
   const col = [...pendingPays(), ...(S.pays || [])].filter(p => p.date === today() && p.kind === 'in').reduce((s, p) => s + +p.amount, 0);
   const probs = getOutbox().filter(o => o.err).length;
-  const out = Object.values(S.cust).reduce((s, c) => s + (c.bal > 0 ? c.bal : 0), 0);
+  const out = Object.values(S.cust).reduce((s, c) => s + (!c.del && c.bal > 0 ? c.bal : 0), 0);
   const low = Object.values(S.items).filter(i => i.on && i.st <= 0).length;
   const mob = `<div class="mhome"><div class="hero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">${routeSelect('hroute')}${netPill()}${whoBadge()}</div><b class="hname">${esc(S.co.name)}</b><span class="haddr">${esc(S.co.addr)}</span><span class="hwho">Signed in as ${esc(S.me.name)} · location recorded while logged in</span></div>
 ${auditBanner('m')}<div class="kpi"><button data-go="payments"><span>Payments today</span><b>${rup(col)}</b></button><button data-go="bills"><span>Sales today</span><b>${rup(sales)}</b><small>${inv.length} bill${inv.length === 1 ? '' : 's'}</small></button></div>
@@ -1287,7 +1287,7 @@ function editParty(kind, id) {
   const c = id ? partyOf(kind, id) : { n: '', m: '', gst: '', a: '', r: '', pos: S.co.state || 'Karnataka', bal: 0, on: 1 };
   const routes = [...new Set(Object.values(S.cust).map(c => c.r).filter(Boolean))].sort(); const fromForm = !dlg.hidden ? null : S.view;
   dbox.innerHTML = `<h2>${id ? 'Edit' : 'New'} ${kind === 'sup' ? 'supplier' : 'customer'}</h2><form id="pf" class="grid2"><label class="f">Name<input name="n" required value="${esc(c.n)}"></label><label class="f">Mobile<input name="m" inputmode="tel" value="${esc(c.m)}"></label><label class="f">GSTIN<input name="gst" value="${esc(c.gst)}" style="text-transform:uppercase"></label>${kind === 'cust' ? `<label class="f">Route<input name="r" list="rl" value="${esc(c.r)}"><datalist id="rl">${routes.map(r => `<option value="${esc(r)}">`).join('')}</datalist></label>` : ''}<label class="f">Address<input name="a" value="${esc(c.a)}"></label><label class="f">State (place of supply)<input name="pos" value="${esc(c.pos || 'Karnataka')}"></label>${isDelivery() ? '' : `<label class="f">Opening balance (₹)<input name="op" inputmode="decimal" value="${c.op ? esc(r2(c.op)) : ''}" placeholder="0"><small class="mut">${kind === 'sup' ? 'What you owed them' : 'Old due they owed you'} before using this app${id ? ` · balance now ${money(c.bal || 0)}` : ''}</small></label><label class="f">Opening as on<input type="date" name="opd" value="${esc(c.opd || S.co.reset_at?.slice(0, 10) || today())}"></label>`}${id ? `<label class="f">Status<select name="on"><option value="1"${c.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${c.on === 0 ? ' selected' : ''}>Hidden</option></select></label>` : ''}
-<div class="row" style="grid-column:1/-1;justify-content:flex-end"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn p">Save</button></div></form>`; dlg.hidden = false;
+<div class="row" style="grid-column:1/-1;justify-content:flex-end">${id && isOwner() ? `<button type="button" class="btn" style="margin-right:auto;color:var(--red);border-color:var(--red)" data-act="delparty" data-kind="${kind}" data-id="${esc(id)}">🗑 Delete party</button>` : ''}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn p">Save</button></div></form>`; dlg.hidden = false;
   $('#pf').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
     const rec = { name: f.n.trim(), mobile: (f.m || '').trim(), gstin: (f.gst || '').trim().toUpperCase(), addr: (f.a || '').trim(), pos: (f.pos || 'Karnataka').trim(), updated_at: new Date().toISOString() };
@@ -1446,7 +1446,7 @@ function csvBtn(name, head, rows) { S._csv = { name, data: [head, ...rows].map(r
 const bars = (rows, mx) => `<div style="display:grid;gap:6px;margin-bottom:16px">${rows.map(([l, v, sub]) => `<div style="display:grid;grid-template-columns:minmax(90px,200px) 1fr auto;gap:10px;align-items:center"><span class="mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}${sub ? ' <small>' + esc(sub) + '</small>' : ''}</span><div class="bar" style="width:${Math.max(0, v / mx * 100)}%"></div><b>${rup(v)}</b></div>`).join('')}</div>`;
 function repNow() {
   if (S.rep.t === 'out') {
-    const rows = Object.values(S.cust).filter(c => Math.abs(c.bal || 0) >= 1).sort((a, b) => (b.bal || 0) - (a.bal || 0)); const tot = rows.reduce((s, c) => s + c.bal, 0);
+    const rows = Object.values(S.cust).filter(c => !c.del && Math.abs(c.bal || 0) >= 1).sort((a, b) => (b.bal || 0) - (a.bal || 0)); const tot = rows.reduce((s, c) => s + c.bal, 0);
     const byR = {}; rows.forEach(c => { byR[c.r || '—'] = (byR[c.r || '—'] || 0) + c.bal }); const rr = Object.entries(byR).sort((a, b) => b[1] - a[1]); const mx = Math.max(...rr.map(x => x[1]), 1);
     return `<h2>Total due ${money(tot)} from ${rows.length} customers</h2>${bars(rr.slice(0, 12), mx)}${table(['Customer', 'Route', 'Mobile', 'Due'], rows.map(c => [c.n, c.r || '', c.m || '', money(c.bal)]), [3])}${csvBtn('outstanding', ['Customer', 'Route', 'Mobile', 'Due'], rows.map(c => [c.n, c.r || '', c.m || '', r2(c.bal)]))}`
   }
@@ -1841,6 +1841,16 @@ document.addEventListener('click', async e => {
     case 'bkfixpay': return fixPayAcct(ds.id);
     case 'bkdelmove': { if (!await ask('Delete this entry?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('money_moves').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); S.bk.bal = null; render(); return }
     case 'printall': return printAll();
+    case 'delparty': {
+      if (!isOwner()) return toast('Only the owner can delete a party');
+      const map = ds.kind === 'sup' ? S.sup : S.cust, c = map[ds.id]; if (!c) return;
+      if (!await ask(`Delete ${c.n}?${Math.abs(c.bal || 0) >= 1 ? `\n\nBalance ${money(c.bal)} — it will no longer show in Outstanding.` : ''}\n\nIf it has bills or payments, they are kept and the party is only hidden.`, 'Delete')) return;
+      const { data, error } = await sb.rpc('delete_party', { p_kind: ds.kind, p_id: +ds.id });
+      if (error) return toast('Not deleted: ' + errMsg(error));
+      if (data === 'deleted') delete map[ds.id]; else { c.on = 0; c.del = 1 }
+      closeDlgQuiet(); toast(data === 'deleted' ? `${c.n} deleted` : `${c.n} deleted (old bills kept)`);
+      if (S.view === 'party') return go('parties'); render(); return;
+    }
     case 'ihpick': case 'ihopen': { S.ih = { ...(S.ih || { from: addDays(today(), -30) }), id: ds.id, q: '', rows: null }; if (a === 'ihopen') { closeDlgQuiet(); return go('itemhist') } render(); return }
     case 'ihall': S.ih.from = ''; S.ih.rows = null; render(); return;
     case 'ihm': S.ih.adj.m = ds.k; S.ih.adjOpen = 1; render(); return;
