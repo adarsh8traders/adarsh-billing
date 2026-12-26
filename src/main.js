@@ -177,7 +177,7 @@ const can = p => isOwner() || (S.me?.perms || []).includes(p);
 const isDelivery = () => S.me?.role === 'delivery';
 const navList = () => isDelivery() ? [['deliv', 'Deliveries'], ['daybook', 'Day book'], ['more', 'More']] : [...NAV.slice(0, 3), ['deliv', 'Deliveries'], ...NAV.slice(3)];
 const DELIV_OK = ['deliv', 'daybook', 'dbhist', 'more'];
-const MORE = ['bank', 'audit', 'dbhist', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
+const MORE = ['itemhist', 'bank', 'audit', 'dbhist', 'payments', 'purchases', 'purchase', 'reports', 'company', 'staff', 'expenses', 'stockcount', 'merge', 'track'];
 function drawNav() {
   const n = $('#nav'); if (!S.me) { n.innerHTML = ''; n.style.display = 'none'; return } n.style.display = '';
   n.innerHTML = '<div class="brand">' + esc(S.co?.name || 'Billing') + '<small>Billing</small></div>' + netPill() + navList().map(([k, l]) => `<button data-go="${k}" class="${S.view === k || (k === 'more' && MORE.includes(S.view)) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${l}</button>`).join('') + `<div class="who">Signed in as ${esc(S.me.name)}</div>`;
@@ -1359,7 +1359,7 @@ function editItem(id) {
 <div class="full"><span class="flabel">Other units (sell or buy in packs)</span><div id="ualt">${(i.units || []).map(altRow).join('')}</div><button type="button" class="btn sm" data-act="ualtadd">+ Add a unit</button>${id && i.ac ? `<p class="mut" style="margin:6px 0 0">Average cost from purchases: ${money(i.ac)} per ${esc(i.u)}</p>` : ''}</div>
 <div class="full"><span class="flabel">Images</span><div class="imgs" id="imgs">${i.img ? `<div class="ithumb"><img src="${esc(i.img)}" alt="Item photo"><button type="button" class="idel" data-act="imgdel" aria-label="Remove photo">×</button></div>` : ''}<label class="iadd" aria-label="Add photo"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><input type="file" id="imgf" accept="image/*" hidden></label></div></div>
 ${id ? `<label class="f">Status<select name="on"><option value="1"${i.on !== 0 ? ' selected' : ''}>Active</option><option value="0"${i.on === 0 ? ' selected' : ''}>Inactive (hidden from billing)</option></select></label>` : ''}
-<button class="btn p savebig full" id="ifsave">SAVE</button></form>`; dlg.hidden = false;
+${id ? `<button type="button" class="btn full" data-act="ihopen" data-id="${esc(id)}">📜 Stock history of this item</button>` : ''}<button class="btn p savebig full" id="ifsave">SAVE</button></form>`; dlg.hidden = false;
   $('#if').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const sv = $('#ifsave'); sv.disabled = true; sv.textContent = 'Saving…';
     const rec = { name: f.n.trim(), cat: (f.cat || '').trim(), unit: (f.u || 'PCS').trim().toUpperCase(), hsn: (f.hsn || '').trim(), gst: +f.g, sp: r2(+f.sp), inc: f.inc === '1', pp: r2(+f.pp), mrp: r2(+f.mrp), stock: r2(+f.st), active: f.on == null ? true : f.on === '1', updated_at: new Date().toISOString() };
@@ -1679,6 +1679,35 @@ async function doMerge() {
 }
 
 /* ---------- more, company, staff ---------- */
+/* ---------- item stock history ---------- */
+const IHR = { sale: '🧾 Sale', loaded: '📦 Loaded on vehicle', unloaded: '↩ Unloaded', purchase: '🛒 Purchase', 'purchase edit': '✎ Purchase edited', 'bill edit': '✎ Bill edited', 'delivery return': '↩ Returned on delivery', 'bill cancelled': '✖ Bill cancelled', 'manual edit': '✎ Stock edited by hand', opening: 'Opening stock', 'stock count': '🔢 Stock count', merge: '⇄ Merged items' };
+async function loadItemHist() {
+  const H = S.ih;
+  const [h, it] = await Promise.all([sb.rpc('item_history', { p_item: +H.id, p_from: H.from || null }), sb.from('items').select('stock').eq('id', +H.id).single()]);
+  if (h.error) throw h.error; if (it.error) throw it.error;
+  H.rows = h.data || []; H.stock = +it.data.stock || 0; if (S.items[H.id]) S.items[H.id].st = H.stock;
+}
+function vItemHist() {
+  const H = S.ih ??= { id: '', q: '', from: addDays(today(), -30) };
+  const it = H.id ? S.items[H.id] : null;
+  const pick = `<label class="f" style="margin-bottom:10px">Item<input id="ihq" value="${esc(it ? it.n : H.q)}" placeholder="Type item name…" autocomplete="off"></label><div id="ihr" class="res"></div>`;
+  if (!it) return `<h1>Item stock history</h1><p class="sub">Pick an item to see every change in its stock.</p>${pick}`;
+  if (!H.rows) { loadItemHist().then(() => S.view === 'itemhist' && render(), e => toast('Could not load: ' + errMsg(e))); return `<h1>Item stock history</h1>${pick}<p class="empty">Loading…</p>` }
+  const bx = (it.units || []).find(u => /^box$/i.test(u.u) && +u.f > 1), f = bx ? +bx.f : 0;
+  const q = v => `${num(r2(v))} ${esc(it.u)}${f ? ` <small class="mut">(${num(r2(v / f))} box)</small>` : ''}`;
+  let bal = H.stock; const rows = H.rows.map(r => { const after = bal; bal = r2(bal - +r.qty); return { ...r, after } });
+  const tin = H.rows.filter(r => +r.qty > 0).reduce((t, r) => t + +r.qty, 0), tout = -H.rows.filter(r => +r.qty < 0).reduce((t, r) => t + +r.qty, 0);
+  return `<h1>Item stock history</h1>${pick}
+<div class="bsums"><div class="bsum bt"><span>Stock now</span><b>${q(H.stock)}</b></div><div class="bsum bc"><span>In</span><b>${q(tin)}</b></div><div class="bsum bcr"><span>Out</span><b>${q(tout)}</b></div><div class="bsum"><span>Stock at start</span><b>${q(bal)}</b></div></div>
+<div class="row" style="margin:6px 0 10px;flex-wrap:wrap"><span class="mut">From</span><input type="date" id="ihfrom" value="${esc(H.from || '')}"><button class="btn sm" data-act="ihall">All time</button><button class="btn sm" data-act="ihre">↻ Refresh</button></div>
+${rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date &amp; time</th><th>What</th><th class="n">In</th><th class="n">Out</th><th class="n">Stock after</th><th>By</th></tr></thead><tbody>${rows.map(r => `<tr><td data-l="When">${dmy(new Date(r.at).toLocaleDateString('en-CA'))} ${new Date(r.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</td><td data-l="What">${esc(IHR[r.reason] || r.reason)}${r.ref ? ` · <b>${esc(r.ref)}</b>` : ''}</td><td class="n" data-l="In">${+r.qty > 0 ? `<b style="color:var(--grn)">+${q(+r.qty)}</b>` : ''}</td><td class="n" data-l="Out">${+r.qty < 0 ? `<b style="color:var(--red)">−${q(-r.qty)}</b>` : ''}</td><td class="n" data-l="Stock after"><b>${q(r.after)}</b></td><td data-l="By">${r.by_staff ? esc(staffName(r.by_staff)) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No stock changes in these dates.</p>'}`;
+}
+function ihSearch() {
+  const box = $('#ihr'), v = ($('#ihq')?.value || '').trim().toLowerCase(); if (!box) return;
+  if (!v) { box.innerHTML = ''; return }
+  const L = Object.values(S.items).filter(x => x.on && x.n.toLowerCase().includes(v)).slice(0, 12);
+  box.innerHTML = L.map(x => `<button class="it" data-act="ihpick" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.n)}</b><small>Stock ${num(x.st)} ${esc(x.u)}</small></span></button>`).join('') || '<p class="mut">No item found</p>';
+}
 function vMore() {
   if (isDelivery()) return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (delivery).</p><div class="cards"><button class="card" data-go="deliv"><b>Deliveries</b><span>Bills to deliver and collect</span></button><button class="card" data-go="daybook"><b>Day book</b><span>End-of-day cash sheet</span></button><button class="card" data-go="dbhist"><b>Day book history</b><span>Your past day books</span></button></div><p style="margin-top:18px"><button class="btn" data-act="logout">Log out</button> ${NATIVE ? `<button class="btn" data-act="otacheck">Check for updates (1.${appBuild || '?'})</button>` : ''}</p>`;
   return `<h1>More</h1><p class="sub">Signed in as ${esc(S.me.name)} (${S.me.role === 'owner' ? 'owner' : 'staff'}).</p><div class="cards">
@@ -1690,6 +1719,7 @@ function vMore() {
 <button class="card" data-go="purchases"><b>Purchases</b><span>Supplier bills — adds stock</span></button>
 <button class="card" data-go="reports"><b>Reports</b><span>Profit & loss, item profit, stock reconciliation, sales, GST, outstanding</span></button>
 <button class="card" data-go="expenses"><b>Expenses</b><span>Salary, rent, fuel, vehicle and other costs</span></button>
+<button class="card" data-go="itemhist"><b>Item stock history</b><span>Pick an item — every sale, loading, purchase, return and stock change with stock after each</span></button>
 <button class="card" data-go="stockcount"><b>Stock count</b><span>Count shelves, fix stock, record opening stock</span></button>
 <button class="card" data-go="bank"><b>Banking</b><span>Cash in hand, Kotak, PNB 224, PNB 133 — balances, deposits, transfers, statements</span></button>
 ${isOwner() ? '<button class="card" data-go="track"><b>Staff tracking</b><span>Attendance, live location, route map and where bills were made</span></button>' : ''}
@@ -1719,8 +1749,8 @@ function vStaff() {
 }
 async function staffCall(body) { const { data, error } = await sb.functions.invoke('manage-staff', { body }); if (error) { let m = errMsg(error); try { const j = await error.context.json(); m = j.error || m } catch (x) { } throw new Error(m) } if (data?.error) throw new Error(data.error); return data }
 
-const TITLES = { party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', bank: 'Banking', dbhist: 'Day book history', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
-const VIEWS = { party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, bank: vBank, dbhist: vDbHist, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
+const TITLES = { itemhist: 'Item stock history', party: '', sale: 'New sale', cart: 'Review cart', bill: 'New bill', bills: 'Bills', parties: 'Parties', items: 'Items', more: 'More', payments: 'Payments', purchases: 'Purchases', purchase: 'Purchase entry', bank: 'Banking', dbhist: 'Day book history', audit: 'Stock audit', deliv: 'Deliveries', daybook: 'Day book', track: 'Staff tracking', reports: 'Reports', expenses: 'Expenses', stockcount: 'Stock count', merge: 'Merge duplicates', company: 'Business details', staff: 'Staff logins' };
+const VIEWS = { itemhist: vItemHist, party: vParty, sale: vSale, cart: vCart, home: vHome, bill: vBill, bills: vBills, parties: vParties, items: vItems, more: vMore, payments: vPayments, purchases: vPurchases, purchase: vPurchase, bank: vBank, dbhist: vDbHist, audit: vAudit, deliv: vDeliv, daybook: vDaybook, track: vTrack, expenses: vExpenses, stockcount: vStockCount, merge: vMerge, reports: vReports, company: vCompany, staff: vStaff };
 
 /* ---------- events ---------- */
 document.addEventListener('focusin', e => { const t = e.target; if (t.dataset?.combo) { t.select?.(); comboList(t.dataset.combo, '') } });
@@ -1798,6 +1828,9 @@ document.addEventListener('click', async e => {
     case 'bkfixpay': return fixPayAcct(ds.id);
     case 'bkdelmove': { if (!await ask('Delete this entry?', 'Delete')) return; closeDlgQuiet(); const { error } = await sb.from('money_moves').delete().eq('id', ds.id); if (error) return toast('Not deleted: ' + errMsg(error)); S.bk.bal = null; render(); return }
     case 'printall': return printAll();
+    case 'ihpick': case 'ihopen': { S.ih = { ...(S.ih || { from: addDays(today(), -30) }), id: ds.id, q: '', rows: null }; if (a === 'ihopen') { closeDlgQuiet(); return go('itemhist') } render(); return }
+    case 'ihall': S.ih.from = ''; S.ih.rows = null; render(); return;
+    case 'ihre': S.ih.rows = null; render(); return;
     case 'ldtog': case 'ldall': {
       const list = a === 'ldall' ? billsShown().filter(i => !i.pending && !isCounterName(i.cn) && !i.ld) : billsShown().filter(i => String(i.id) === ds.id);
       if (!list.length) return;
@@ -1877,6 +1910,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
+  if (t.id === 'ihq') { if (S.ih) { S.ih.q = t.value; if (S.ih.id && t.value !== S.items[S.ih.id]?.n) { S.ih.id = ''; S.ih.rows = null } } return ihSearch() }
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
   if (ds.combo) { comboList(ds.combo, t.value); return }
@@ -1899,6 +1933,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'ihfrom') { S.ih.from = t.value; S.ih.rows = null; render(); return }
   if (t.id === 'dayp' && t.value) { S.day = t.value; S.dayInv = null; render(); refresh(['day']) }
   else if (t.id === 'psort') { S.sort = t.value; render() }
   else if (t.id === 'icat') { S.cat = t.value; render() } else if (t.id === 'ioff') { S.showOff = t.checked; render() }
