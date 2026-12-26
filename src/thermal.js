@@ -30,7 +30,9 @@ th{font-size:11px;text-align:right;border-bottom:1px solid #000}
 th:first-child{text-align:left}
 td.n,th.n{text-align:right;white-space:nowrap}
 .it td{padding-top:3px}
+.ln td{border-bottom:1px solid #000;padding-bottom:4px}
 .nm{font-weight:700;word-break:break-word}
+.no{display:inline-block;min-width:17px;height:17px;line-height:17px;padding:0 3px;margin-right:5px;text-align:center;background:#000;color:#fff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .tot{font-size:16px;font-weight:700}
 .bx{font-size:13px;white-space:nowrap}
 .box{border:1.5px solid #000;padding:3px 4px;margin-top:4px}
@@ -52,7 +54,7 @@ ${x.route ? `<div class="s">Route: ${esc(x.route)}</div>` : ''}
 ${i.cg ? `<div class="s b">GSTIN: ${esc(i.cg)}</div>` : ''}
 <hr class="solid">
 <table><thead><tr>${hasBox ? '<th>Box</th>' : '<th></th>'}<th class="n">Qty</th><th class="n">Rate incl. GST</th><th class="n">Amount</th></tr></thead><tbody>
-${L.map((l, k) => `<tr class="it"><td colspan="4" class="nm">${k + 1}. ${esc(l.n)}</td></tr><tr><td class="${hasBox ? 'b bx' : 's'}">${l.box != null ? bn(l.box) + ' ' + esc(l.bxu) : ''}${+l.dis ? `<div class="s" style="font-weight:400">after disc ${f2(l.dis)}/${esc(l.u)}</div>` : ''}</td><td class="n b">${qn(l.base)} ${esc(l.bu)}</td><td class="n">${f2(rate(l))}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
+${L.map((l, k) => `<tr class="it"><td colspan="4" class="nm"><span class="no">${k + 1}</span>${esc(l.n)}</td></tr><tr${k < L.length - 1 ? ' class="ln"' : ''}><td class="${hasBox ? 'b bx' : 's'}">${l.box != null ? bn(l.box) + ' ' + esc(l.bxu) : ''}${+l.dis ? `<div class="s" style="font-weight:400">after disc ${f2(l.dis)}/${esc(l.u)}</div>` : ''}</td><td class="n b">${qn(l.base)} ${esc(l.bu)}</td><td class="n">${f2(rate(l))}</td><td class="n b">${f2(l.amt)}</td></tr>`).join('')}
 </tbody></table>
 <hr class="solid">
 <div class="row"><span>Items / Qty</span><span>${i.lines.length} / ${qn(qty)}</span></div>
