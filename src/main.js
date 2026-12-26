@@ -1680,7 +1680,7 @@ async function doMerge() {
 
 /* ---------- more, company, staff ---------- */
 /* ---------- item stock history ---------- */
-const IHR = { sale: '🧾 Sale', loaded: '📦 Loaded on vehicle', unloaded: '↩ Unloaded', purchase: '🛒 Purchase', 'purchase edit': '✎ Purchase edited', 'bill edit': '✎ Bill edited', 'delivery return': '↩ Returned on delivery', 'bill cancelled': '✖ Bill cancelled', 'manual edit': '✎ Stock edited by hand', opening: 'Opening stock', 'stock count': '🔢 Stock count', merge: '⇄ Merged items' };
+const IHR = { adjust: '⚖ Adjusted', sale: '🧾 Sale', loaded: '📦 Loaded on vehicle', unloaded: '↩ Unloaded', purchase: '🛒 Purchase', 'purchase edit': '✎ Purchase edited', 'bill edit': '✎ Bill edited', 'delivery return': '↩ Returned on delivery', 'bill cancelled': '✖ Bill cancelled', 'manual edit': '✎ Stock edited by hand', opening: 'Opening stock', 'stock count': '🔢 Stock count', merge: '⇄ Merged items' };
 async function loadItemHist() {
   const H = S.ih;
   const [h, it] = await Promise.all([sb.rpc('item_history', { p_item: +H.id, p_from: H.from || null }), sb.from('items').select('stock').eq('id', +H.id).single()]);
@@ -1699,6 +1699,14 @@ function vItemHist() {
   const tin = H.rows.filter(r => +r.qty > 0).reduce((t, r) => t + +r.qty, 0), tout = -H.rows.filter(r => +r.qty < 0).reduce((t, r) => t + +r.qty, 0);
   return `<h1>Item stock history</h1>${pick}
 <div class="bsums"><div class="bsum bt"><span>Stock now</span><b>${q(H.stock)}</b></div><div class="bsum bc"><span>In</span><b>${q(tin)}</b></div><div class="bsum bcr"><span>Out</span><b>${q(tout)}</b></div><div class="bsum"><span>Stock at start</span><b>${q(bal)}</b></div></div>
+${isDelivery() ? '' : (() => { const A = H.adj ??= { m: 'add', q: '', u: it.u, why: '' }; const units = [it.u, ...(it.units || []).map(u => u.u).filter(u => !/^pcs$/i.test(u) || /^pcs$/i.test(it.u))];
+  const fu = A.u === it.u ? 1 : +((it.units || []).find(u => u.u === A.u)?.f || 1), qb = (+A.q || 0) * fu, nw = A.m === 'add' ? H.stock + qb : A.m === 'remove' ? H.stock - qb : qb;
+  return `<details class="sheet" ${H.adjOpen ? 'open' : ''} id="ihadj" style="margin:6px 0 12px"><summary style="cursor:pointer;font-weight:700">⚖ Adjust stock</summary>
+<div class="useg" style="margin:10px 0">${[['add', '+ Add'], ['remove', '− Remove'], ['set', '= Set stock to']].map(([k, l]) => `<button class="${A.m === k ? 'on' : ''}" data-act="ihm" data-k="${k}">${l}</button>`).join('')}</div>
+<div class="grid2"><label class="f">Quantity<input id="ihaq" inputmode="decimal" value="${esc(A.q)}" placeholder="0"></label><label class="f">Unit<select id="ihau">${units.map(u => `<option ${u === A.u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+<label class="f" style="grid-column:1/-1">Reason (shows in history)<input id="ihaw" value="${esc(A.why)}" placeholder="e.g. damaged / expired, counted in godown, free sample"></label></div>
+<p class="mut" id="ihap" style="margin:8px 0">${A.q !== '' ? `Stock ${num(r2(H.stock))} → <b>${num(r2(nw))} ${esc(it.u)}</b>` : `Stock now ${num(r2(H.stock))} ${esc(it.u)}`}</p>
+<button class="btn p" data-act="ihsave">Save adjustment</button></details>` })()}
 <div class="row" style="margin:6px 0 10px;flex-wrap:wrap"><span class="mut">From</span><input type="date" id="ihfrom" value="${esc(H.from || '')}"><button class="btn sm" data-act="ihall">All time</button><button class="btn sm" data-act="ihre">↻ Refresh</button></div>
 ${rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Date &amp; time</th><th>What</th><th class="n">In</th><th class="n">Out</th><th class="n">Stock after</th><th>By</th></tr></thead><tbody>${rows.map(r => `<tr><td data-l="When">${dmy(new Date(r.at).toLocaleDateString('en-CA'))} ${new Date(r.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</td><td data-l="What">${esc(IHR[r.reason] || r.reason)}${r.ref ? ` · <b>${esc(r.ref)}</b>` : ''}</td><td class="n" data-l="In">${+r.qty > 0 ? `<b style="color:var(--grn)">+${q(+r.qty)}</b>` : ''}</td><td class="n" data-l="Out">${+r.qty < 0 ? `<b style="color:var(--red)">−${q(-r.qty)}</b>` : ''}</td><td class="n" data-l="Stock after"><b>${q(r.after)}</b></td><td data-l="By">${r.by_staff ? esc(staffName(r.by_staff)) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No stock changes in these dates.</p>'}`;
 }
@@ -1706,6 +1714,11 @@ function ihList(q) {
   const w = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean); if (!w.length) return '';
   const L = Object.values(S.items).filter(x => x.on !== 0 && w.every(k => x.n.toLowerCase().includes(k))).slice(0, 15);
   return L.map(x => `<button class="it" data-act="ihpick" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.n)}</b><small>Stock ${num(x.st)} ${esc(x.u)}</small></span></button>`).join('') || '<p class="mut">No item found</p>';
+}
+function ihPrev() {
+  const H = S.ih, A = H.adj, it = S.items[H.id], el = $('#ihap'); if (!el || !it) return;
+  const fu = A.u === it.u ? 1 : +((it.units || []).find(u => u.u === A.u)?.f || 1), qb = (+A.q || 0) * fu, nw = A.m === 'add' ? H.stock + qb : A.m === 'remove' ? H.stock - qb : qb;
+  el.innerHTML = A.q !== '' ? `Stock ${num(r2(H.stock))} → <b>${num(r2(nw))} ${esc(it.u)}</b>` : `Stock now ${num(r2(H.stock))} ${esc(it.u)}`;
 }
 function ihSearch() { const box = $('#ihr'); if (box) box.innerHTML = ihList($('#ihq')?.value || '') }
 function vMore() {
@@ -1830,6 +1843,15 @@ document.addEventListener('click', async e => {
     case 'printall': return printAll();
     case 'ihpick': case 'ihopen': { S.ih = { ...(S.ih || { from: addDays(today(), -30) }), id: ds.id, q: '', rows: null }; if (a === 'ihopen') { closeDlgQuiet(); return go('itemhist') } render(); return }
     case 'ihall': S.ih.from = ''; S.ih.rows = null; render(); return;
+    case 'ihm': S.ih.adj.m = ds.k; S.ih.adjOpen = 1; render(); return;
+    case 'ihsave': {
+      const H = S.ih, A = H.adj, q = +A.q;
+      if (!(q >= 0) || A.q === '') return toast('Enter a quantity');
+      if (!A.why.trim()) return toast('Write the reason');
+      const { error } = await sb.rpc('adjust_stock', { p_item: +H.id, p_mode: A.m, p_qty: q, p_unit: A.u, p_reason: A.why.trim() });
+      if (error) return toast('Not saved: ' + errMsg(error));
+      toast('Stock adjusted'); H.adj = null; H.adjOpen = 0; H.rows = null; S.lastMaster = 0; loadMaster(true).catch(() => { }); render(); return;
+    }
     case 'ihre': S.ih.rows = null; render(); return;
     case 'ldtog': case 'ldall': {
       const list = a === 'ldall' ? billsShown().filter(i => !i.pending && !isCounterName(i.cn) && !i.ld) : billsShown().filter(i => String(i.id) === ds.id);
@@ -1910,6 +1932,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target, ds = t.dataset;
+  if (t.id === 'ihaq' || t.id === 'ihaw') { const A = S.ih.adj; if (t.id === 'ihaq') { A.q = t.value; ihPrev() } else A.why = t.value; return }
   if (t.id === 'ihq') { if (S.ih) { S.ih.q = t.value; if (S.ih.id && t.value !== S.items[S.ih.id]?.n) { S.ih.id = ''; S.ih.rows = null } } return ihSearch() }
   if (ds.search) return showResults(t);
   if (ds.bqid) { clearTimeout(S._bqT); const id = ds.bqid, v = t.value; S._bqT = setTimeout(() => setQty(id, v), 600); return }
@@ -1933,6 +1956,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'ihau') { S.ih.adj.u = t.value; S.ih.adjOpen = 1; render(); return }
   if (t.id === 'ihfrom') { S.ih.from = t.value; S.ih.rows = null; render(); return }
   if (t.id === 'dayp' && t.value) { S.day = t.value; S.dayInv = null; render(); refresh(['day']) }
   else if (t.id === 'psort') { S.sort = t.value; render() }
